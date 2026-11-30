@@ -22,6 +22,11 @@
   font-size: var(--font-size-md);
 }
 
+.note {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
 /* The toggle only exists on narrow screens, where the code sits above the chat. */
 .toggle {
   display: none;

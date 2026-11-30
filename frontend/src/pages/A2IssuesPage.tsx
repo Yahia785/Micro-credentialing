@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { getA2Issues } from '../api/interviews';
+import { ShowArchivedToggle } from '../components/ShowArchivedToggle';
 import { Alert, Button, Card, PageHeader, Spinner } from '../components/ui';
 import type { A2IssueRow } from '../types/interview';
 import { formatDateTime, importedReviewPath } from '../utils/interview';
@@ -11,15 +12,16 @@ export function A2IssuesPage() {
   const navigate = useNavigate();
   const [rows, setRows] = useState<A2IssueRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
 
   const load = useCallback(async () => {
     setError(null);
     try {
-      setRows(await getA2Issues());
+      setRows(await getA2Issues(showArchived));
     } catch (failure) {
       setError(failure instanceof Error && failure.message ? failure.message : 'Could not load the list.');
     }
-  }, []);
+  }, [showArchived]);
 
   useEffect(() => {
     void load();
@@ -31,9 +33,12 @@ export function A2IssuesPage() {
         title="Code Interview: what needs a look"
         subtitle="Usernames not found, abandoned interviews, recordings that are missing, failed or partial, and steps the checker could not decide"
         actions={
-          <Button variant="secondary" onClick={() => navigate('/assessments')}>
-            Back to assessments
-          </Button>
+          <>
+            <ShowArchivedToggle checked={showArchived} onChange={setShowArchived} />
+            <Button variant="secondary" onClick={() => navigate('/assessments')}>
+              Back to assessments
+            </Button>
+          </>
         }
       />
       {error && (

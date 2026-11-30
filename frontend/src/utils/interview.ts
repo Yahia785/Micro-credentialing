@@ -1,4 +1,4 @@
-import type { AdminInterview, AdminMainQuestion, ChatInterview, InterviewStatus, RubricSummaryItem, StudentInterview } from '../types/interview';
+import type { AdminInterview, CodeVersion, AdminMainQuestion, ChatInterview, InterviewStatus, RubricSummaryItem, StudentInterview } from '../types/interview';
 
 /** Student view -> what the chat shows. */
 export function chatFromStudentView(view: StudentInterview): ChatInterview {
@@ -9,6 +9,7 @@ export function chatFromStudentView(view: StudentInterview): ChatInterview {
     serverNow: view.serverNow,
     receivedAt: performance.now(),
     code: view.code ?? null,
+    codeVersion: view.codeVersion ?? null,
     turns: view.turns,
     currentQuestion: view.currentQuestion,
     questionNumber: view.progress.questionNumber,
@@ -196,4 +197,13 @@ export function shortText(text: string, max = 80): string {
   const flat = text.replace(/\s+/g, ' ').trim();
   if (flat.length <= max) return flat;
   return `${flat.slice(0, max - 1).trimEnd()}…`;
+}
+
+/** "Submitted on Mar 4, 2026, 3:12 PM EST (commit a1b2c3d)": the version of the code, in New York time. */
+export function codeVersionLabel(version: CodeVersion | null | undefined): string | null {
+  if (!version) return null;
+  const date = new Date(version.date);
+  if (Number.isNaN(date.getTime())) return null;
+  const when = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', dateStyle: 'medium', timeStyle: 'short', timeZoneName: 'short' }).format(date);
+  return `Submitted on ${when} (commit ${version.hash})`;
 }

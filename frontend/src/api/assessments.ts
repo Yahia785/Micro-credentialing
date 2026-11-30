@@ -20,6 +20,8 @@ interface MilestoneRow {
   testCaseCount?: number;
   /** Only present for admins (GET /milestones hides these problems from students). */
   isHidden?: boolean;
+  /** Old deployment: admins only, and only when they ask for archived assessments. */
+  archived?: boolean;
   /** Students and admins both get this boolean; the interview setup itself is admin-only. */
   interviewEnabled?: boolean;
   interviewOnly?: boolean;
@@ -41,8 +43,8 @@ function normalizeCourse(course: string | null | undefined): string | null {
 }
 
 /** Loads coding problems and embedded assessments through their existing endpoints, as one list. */
-export async function getAllAssessments(): Promise<LoadedAssessments> {
-  const [codingResult, embeddedResult] = await Promise.allSettled([getAllMilestones(), getAllEmbeddedAssessments()]);
+export async function getAllAssessments({ includeArchived = false } = {}): Promise<LoadedAssessments> {
+  const [codingResult, embeddedResult] = await Promise.allSettled([getAllMilestones(includeArchived), getAllEmbeddedAssessments(includeArchived)]);
 
   const assessments: Assessment[] = [];
   const errors: string[] = [];
@@ -65,6 +67,7 @@ export async function getAllAssessments(): Promise<LoadedAssessments> {
         memoryLimit: row.memoryLimit,
         testCaseCount: row.testCaseCount,
         isHidden: row.isHidden === true,
+        archived: row.archived === true,
         interviewEnabled: row.interviewEnabled === true,
         interviewOnly: row.interviewOnly === true,
         interviewTimeLimitMinutes: row.interviewTimeLimitMinutes ?? row.interview?.timeLimitMinutes,
@@ -89,6 +92,7 @@ export async function getAllAssessments(): Promise<LoadedAssessments> {
         difficulty: row.difficulty,
         course: normalizeCourse(row.course),
         criteriaCount: row.criteriaCount ?? row.rubric?.length ?? 0,
+        archived: row.archived === true,
         createdAt: row.createdAt,
         updatedAt: row.updatedAt,
       });

@@ -169,7 +169,7 @@ export function startA2Interview(milestoneId: string) {
 }
 
 /** Admins only: what needs a look in the interview-only flow. */
-export async function getA2Issues() {
-  const data = await request<{ rows: A2IssueRow[] }>('/a2/admin/issues');
+export async function getA2Issues(includeArchived = false) {
+  const data = await request<{ rows: A2IssueRow[] }>(`/a2/admin/issues${includeArchived ? '?includeArchived=1' : ''}`);
   return data.rows;
 }

@@ -13,6 +13,8 @@ export interface RubricResult {
 
 export interface EmbeddedAssessment {
   milestoneId: string;
+  /** Old deployment: only admins get it, and only with includeArchived. */
+  archived?: boolean;
   type: 'embedded';
   title: string;
   description: string;
@@ -46,10 +48,10 @@ export interface EmbeddedSubmissionResult {
 // API FUNCTIONS
 // ============================================
 
-export async function getAllEmbeddedAssessments(): Promise<{ assessments: EmbeddedAssessment[] }> {
+export async function getAllEmbeddedAssessments(includeArchived = false): Promise<{ assessments: EmbeddedAssessment[] }> {
   const token = await getAuthToken();
 
-  const response = await fetch(`${API_BASE}/embedded-assessments`, {
+  const response = await fetch(`${API_BASE}/embedded-assessments${includeArchived ? '?includeArchived=1' : ''}`, {
     method: 'GET',
     headers: { 'Authorization': `Bearer ${token}` },
   });

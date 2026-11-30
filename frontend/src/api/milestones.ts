@@ -3,12 +3,12 @@ import { getAuthToken, API_BASE } from './config';
 /**
  * Get all milestones (problems)
  */
-export async function getAllMilestones() {
+export async function getAllMilestones(includeArchived = false) {
   const token = await getAuthToken();
 
   console.log('Fetching all milestones from:', `${API_BASE}/milestones`);
 
-  const response = await fetch(`${API_BASE}/milestones`, {
+  const response = await fetch(`${API_BASE}/milestones${includeArchived ? '?includeArchived=1' : ''}`, {
     method: 'GET',
     headers: {
       'Authorization': `Bearer ${token}`,

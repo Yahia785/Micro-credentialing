@@ -23,6 +23,8 @@ interface InterviewChatProps {
   codeError?: string | null;
   /** The heading of the code panel (default "Your submitted code"). */
   codeTitle?: string;
+  /** Which version of the code this is (shown under the code heading). */
+  codeNote?: string | null;
   /** Marks a practice interview taken by an instructor. */
   practice?: boolean;
   sending: boolean;
@@ -86,6 +88,7 @@ export function InterviewChat({
   codeLoading,
   codeError,
   codeTitle,
+  codeNote,
   practice = false,
   sending,
   sendError,
@@ -181,8 +184,8 @@ export function InterviewChat({
   };
 
   const codePane = useMemo(
-    () => <CodePanel title={codeTitle} code={code} loading={codeLoading} error={codeError} fill collapsible={false} />,
-    [code, codeLoading, codeError, codeTitle],
+    () => <CodePanel title={codeTitle} code={code} loading={codeLoading} error={codeError} note={codeNote} fill collapsible={false} />,
+    [code, codeLoading, codeError, codeTitle, codeNote],
   );
 
   const chatPane = (

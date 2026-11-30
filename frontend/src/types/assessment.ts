@@ -9,6 +9,8 @@ interface AssessmentBase {
   difficulty: Difficulty;
   /** Optional grouping label. Null means "No course". */
   course: string | null;
+  /** An old deployment. Only admins receive these, and only with "Show archived". */
+  archived?: boolean;
   createdAt: string;
   updatedAt: string;
 }

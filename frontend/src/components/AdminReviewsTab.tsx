@@ -79,7 +79,7 @@ type InterviewState =
 
 const hasInterview = (s: PendingSubmission) => s.milestoneType !== 'embedded' && s.language === 'cpp';
 
-export function AdminReviewsTab() {
+export function AdminReviewsTab({ includeArchived = false }: { includeArchived?: boolean }) {
   const navigate = useNavigate();
   const [activeSubTab, setActiveSubTab] = useState<SubTab>('passed');
   const [passedReviews, setPassedReviews] = useState<PendingSubmission[]>([]);
@@ -100,7 +100,8 @@ export function AdminReviewsTab() {
 
   useEffect(() => {
     loadPendingReviews();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [includeArchived]);
 
   const loadPendingReviews = async () => {
     try {
@@ -108,15 +109,16 @@ export function AdminReviewsTab() {
       setError(null);
 
       const token = await getAuthToken();
+      const archivedQuery = includeArchived ? '&includeArchived=1' : '';
 
       const [passedRes, failedRes, ungradedRes] = await Promise.all([
-        fetch(`${API_BASE}/credentials/get-pending-reviews?filter=passed`, {
+        fetch(`${API_BASE}/credentials/get-pending-reviews?filter=passed${archivedQuery}`, {
           headers: { Authorization: `Bearer ${token}` },
         }),
-        fetch(`${API_BASE}/credentials/get-pending-reviews?filter=failed`, {
+        fetch(`${API_BASE}/credentials/get-pending-reviews?filter=failed${archivedQuery}`, {
           headers: { Authorization: `Bearer ${token}` },
         }),
-        fetch(`${API_BASE}/credentials/get-pending-reviews?filter=ungraded`, {
+        fetch(`${API_BASE}/credentials/get-pending-reviews?filter=ungraded${archivedQuery}`, {
           headers: { Authorization: `Bearer ${token}` },
         }),
       ]);

@@ -53,6 +53,7 @@ export interface StudentInterview {
   progress: { questionNumber: number; questionCount: number };
   /** The student's own code, only while the interview is running. Null once it has ended. */
   code: string | null;
+  codeVersion?: CodeVersion | null;
   turns: StudentTurn[];
 }
 
@@ -339,7 +340,13 @@ export interface A2StudentState {
   timeLimitMinutes: number | null;
 }
 
-export type A2LookupResult = { found: true; importId: string; code: string } | { found: false; message: string };
+/** The commit the code came from: short hash and ISO date. */
+export interface CodeVersion {
+  hash: string;
+  date: string;
+}
+
+export type A2LookupResult = { found: true; importId: string; code: string; codeVersion: CodeVersion | null } | { found: false; message: string };
 
 export interface A2StartResult {
   interviewId: string;
@@ -451,6 +458,7 @@ export interface ChatInterview {
   receivedAt: number;
   /** The submitted code, when the server gave it (student view: only while the interview runs). */
   code: string | null;
+  codeVersion?: CodeVersion | null;
   turns: StudentTurn[];
   currentQuestion: string | null;
   questionNumber: number;

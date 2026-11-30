@@ -15,11 +15,13 @@ interface CodePanelProps {
   collapsible?: boolean;
   /** Fill the height of the pane it is in; the code scrolls inside. Otherwise it is at most 70% of the window tall. */
   fill?: boolean;
+  /** A line under the title, e.g. which version of the code this is. */
+  note?: string | null;
   className?: string;
 }
 
 /** Read-only code with line numbers, in a bordered monospace block that scrolls sideways instead of wrapping. */
-export function CodePanel({ title = 'Your submitted code', code, loading = false, error = null, collapsible = true, fill = false, className }: CodePanelProps) {
+export function CodePanel({ title = 'Your submitted code', code, loading = false, error = null, collapsible = true, fill = false, note = null, className }: CodePanelProps) {
   const [expanded, setExpanded] = useState(false);
   const bodyId = useId();
   const lines = useMemo(() => (code === null ? [] : highlightCode(code)), [code]);
@@ -28,6 +30,7 @@ export function CodePanel({ title = 'Your submitted code', code, loading = false
     <section className={classNames(styles.panel, fill && styles.fill, className)} aria-label={title}>
       <div className={styles.header}>
         <h2 className={styles.title}>{title}</h2>
+        {note && <span className={styles.note}>{note}</span>}
         {collapsible && (
           <Button
             size="sm"

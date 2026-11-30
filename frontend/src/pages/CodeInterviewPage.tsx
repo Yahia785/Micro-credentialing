@@ -11,6 +11,7 @@ import {
   lookupA2Username,
   startA2Interview,
 } from '../api/interviews';
+import type { CodeVersion } from '../types/interview';
 import { CodePanel } from '../components/interview/CodePanel';
 import { InterviewChat } from '../components/interview/InterviewChat';
 import { InterviewTimer } from '../components/interview/InterviewTimer';
@@ -21,7 +22,7 @@ import { WorkspaceShell } from '../components/workspace/WorkspaceShell';
 import { useInterviewController } from '../hooks/useInterviewController';
 import { LEAVE_FINAL_MESSAGE, useInterviewLeaveGuard } from '../hooks/useInterviewLeaveGuard';
 import { useInterviewRecorder } from '../hooks/useInterviewRecorder';
-import { chatFromStudentView, progressLabel } from '../utils/interview';
+import { chatFromStudentView, codeVersionLabel, progressLabel } from '../utils/interview';
 import { stopStreams, type RecordingStreams } from '../utils/recordingHandoff';
 import styles from './CodeInterviewPage.module.css';
 
@@ -56,7 +57,7 @@ export function CodeInterviewPage() {
   const [username, setUsername] = useState('');
   const [lookingUp, setLookingUp] = useState(false);
   const [notFound, setNotFound] = useState<string | null>(null);
-  const [found, setFound] = useState<{ importId: string; code: string } | null>(null);
+  const [found, setFound] = useState<{ importId: string; code: string; codeVersion: CodeVersion | null } | null>(null);
   const [claiming, setClaiming] = useState(false);
   const [streams, setStreams] = useState<RecordingStreams | null>(null);
   const [interviewId, setInterviewId] = useState('');
@@ -98,7 +99,7 @@ export function CodeInterviewPage() {
     try {
       const result = await lookupA2Username(milestoneId, username);
       if (result.found) {
-        setFound({ importId: result.importId, code: result.code });
+        setFound({ importId: result.importId, code: result.code, codeVersion: result.codeVersion });
         setPhase('confirm');
       } else {
         setNotFound(result.message);
@@ -228,6 +229,7 @@ export function CodeInterviewPage() {
             chat={chat}
             code={chat.status === 'in_progress' ? chat.code : null}
             codeTitle="functions.cpp"
+            codeNote={codeVersionLabel(chat.codeVersion)}
             sending={sending}
             sendError={sendError}
             loadError={loadError}
@@ -287,7 +289,7 @@ export function CodeInterviewPage() {
         <Card headingLevel={2} title="Find your submission">
           <form className={styles.form} onSubmit={(event) => void lookUp(event)}>
             <FormField label="Your GitHub username" hint="The username you used for the assignment.">
-              <Input value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="off" maxLength={100} />
+              <Input value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={100} />
             </FormField>
             {notFound && <Alert variant="warning">{notFound}</Alert>}
             <div>
@@ -300,7 +302,7 @@ export function CodeInterviewPage() {
       )}
       {phase === 'confirm' && found && (
         <Card headingLevel={2} title="Is this your code?">
-          <CodePanel title="functions.cpp" code={found.code} collapsible={false} />
+          <CodePanel title="functions.cpp" code={found.code} note={codeVersionLabel(found.codeVersion)} collapsible={false} />
           {notFound && <Alert variant="danger">{notFound}</Alert>}
           <div className={styles.actions}>
             <Button onClick={() => void confirmCode()} loading={claiming} disabled={claiming}>

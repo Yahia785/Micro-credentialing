@@ -3,6 +3,7 @@ import { deleteAssessment, getAllAssessments, setAssessmentCourse } from '../api
 import { AssessmentCard } from '../components/assessments/AssessmentCard';
 import { AssessmentCreateForm } from '../components/assessments/AssessmentCreateForm';
 import { AssessmentSession } from '../components/assessments/AssessmentSession';
+import { ShowArchivedToggle } from '../components/ShowArchivedToggle';
 import { Alert, Button, EmptyState, FormField, PageHeader, Select, Spinner } from '../components/ui';
 import { useUser } from '../context/UserContext';
 import { useAssessmentSession, useEmbeddedReviewStatuses } from '../hooks/useAssessmentSession';
@@ -28,12 +29,14 @@ export function AssessmentsPage() {
   const [isCreating, setIsCreating] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [courseFilter, setCourseFilter] = useState(ALL_COURSES);
+  const [showArchived, setShowArchived] = useState(false);
+  const showArchivedRef = useRef(false);
 
   const loadedOnce = useRef(false);
 
   async function loadAssessments() {
     try {
-      const result = await getAllAssessments();
+      const result = await getAllAssessments({ includeArchived: showArchivedRef.current });
       // A quiet reload that fails keeps the list on screen instead of replacing it with a partial one.
       setAssessments(result.errors.length > 0 && loadedOnce.current ? (current) => current : result.assessments);
       setErrors(result.errors);
@@ -55,6 +58,12 @@ export function AssessmentsPage() {
     // in memory is stale (e.g. a submission made from another tab or session).
     refreshProfile();
   }, [refreshProfile]);
+
+  const handleShowArchived = (checked: boolean) => {
+    showArchivedRef.current = checked;
+    setShowArchived(checked);
+    void loadAssessments();
+  };
 
   const handleRetry = async () => {
     setRetrying(true);
@@ -163,7 +172,7 @@ export function AssessmentsPage() {
             />
           )}
 
-          {assessments.length > 0 && (
+          {(assessments.length > 0 || showArchived) && (
             <div className={styles.toolbar}>
               <FormField label="Course" className={styles.filter}>
                 <Select value={activeFilter} onChange={(e) => setCourseFilter(e.target.value)}>
@@ -176,6 +185,7 @@ export function AssessmentsPage() {
                   {hasUncategorized && <option value={NO_COURSE}>{NO_COURSE_LABEL}</option>}
                 </Select>
               </FormField>
+              {isAdmin && <ShowArchivedToggle checked={showArchived} onChange={handleShowArchived} />}
               <p className={styles.count}>
                 Total assessments: <strong>{assessments.length}</strong>
               </p>
