@@ -381,7 +381,9 @@ async function startClock(meta, now) {
 
 /** End an interview because its page was left: no retake. Returns the stored META after the change. */
 async function abandon(meta, now) {
-  await interviews.endInterview(meta.interviewId, { status: STATUS.ABANDONED, endReason: LEFT_PAGE, now });
+  // An interview-only interview that is left is finished with the answers given so far, flagged abandoned (when, and after which step).
+  const extra = a2.isInterviewOnly(meta) && !meta.isPractice ? a2.abandonFields(meta, now) : undefined;
+  await interviews.endInterview(meta.interviewId, { status: STATUS.ABANDONED, endReason: LEFT_PAGE, now, ...(extra && { extra }) });
   log.info('Interview abandoned', { interviewId: meta.interviewId });
   return (await interviews.getInterviewMeta(meta.interviewId)) || { ...meta, status: STATUS.ABANDONED, endReason: LEFT_PAGE, endedAt: new Date(now).toISOString() };
 }
@@ -748,7 +750,13 @@ async function saveInterviewReview({ userId, interviewId, body, now = Date.now()
   return { review };
 }
 
+/** Start the prepare step of an interview that was just created (used by the interview-only student start). */
+const launchPrepareFor = ({ interviewId, invokePrepare }) => launchPrepare({ interviewId, invokePrepare, prepare: prepareInterview });
+
 module.exports = {
+  launchPrepareFor,
+  newSessionKey,
+  hashKey,
   saveInterviewReview,
   MAX_REVIEW_NOTE_LENGTH,
   startInterview,

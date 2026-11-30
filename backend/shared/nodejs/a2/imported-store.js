@@ -20,7 +20,10 @@ function realClients() {
     const ddb = require('@aws-sdk/lib-dynamodb');
     const s3 = require('@aws-sdk/client-s3');
     clients = {
-      ddb: { client: ddb.DynamoDBDocumentClient.from(new DynamoDBClient({})), GetCommand: ddb.GetCommand, ScanCommand: ddb.ScanCommand },
+      ddb: {
+        client: ddb.DynamoDBDocumentClient.from(new DynamoDBClient({})),
+        GetCommand: ddb.GetCommand, ScanCommand: ddb.ScanCommand, QueryCommand: ddb.QueryCommand, UpdateCommand: ddb.UpdateCommand,
+      },
       s3: { client: new s3.S3Client({}), GetObjectCommand: s3.GetObjectCommand },
     };
   }
@@ -85,4 +88,48 @@ async function listRecords({ ddb = realClients().ddb } = {}) {
     .sort((a, b) => String(a.githubUsername).localeCompare(String(b.githubUsername)));
 }
 
-module.exports = { getRecord, getFile, getCode, listRecords, keysFor, S3_PREFIX, IMPORT_ID_PATTERN };
+/** GitHub usernames are stored trimmed and lowercase by the import; a typed one is matched the same way (case does not matter). */
+const normalizeUsername = (name) => String(name === undefined || name === null ? '' : name).trim().toLowerCase();
+
+/** The record of one GitHub username (GithubUsernameIndex), or null. Only the fields the student flow needs. */
+async function findByUsername(username, { ddb = realClients().ddb } = {}) {
+  const wanted = normalizeUsername(username);
+  if (!wanted) return null;
+  const result = await ddb.client.send(new ddb.QueryCommand({
+    TableName: tableName(),
+    IndexName: 'GithubUsernameIndex',
+    KeyConditionExpression: 'githubUsername = :u',
+    ExpressionAttributeValues: { ':u': wanted },
+    Limit: 1,
+  }));
+  const item = (result.Items || [])[0];
+  return item ? { importId: item.importId, status: item.status, form: item.plan && item.plan.form ? item.plan.form : null, hasPlan: !!(item.plan && item.plan.form && !item.plan.noPlan) } : null;
+}
+
+/** The importId this user linked (ClaimedByIndex), or null. */
+async function findClaimedBy(userId, { ddb = realClients().ddb } = {}) {
+  if (!userId) return null;
+  const result = await ddb.client.send(new ddb.QueryCommand({
+    TableName: tableName(),
+    IndexName: 'ClaimedByIndex',
+    KeyConditionExpression: 'claimedBy = :u',
+    ExpressionAttributeValues: { ':u': userId },
+    Limit: 1,
+  }));
+  const item = (result.Items || [])[0];
+  return item ? item.importId : null;
+}
+
+/** Link a record to the user who said it is theirs. Nothing checks whether another account linked it too. */
+async function claimRecord(importId, userId, now = Date.now(), { ddb = realClients().ddb } = {}) {
+  keysFor(importId);
+  await ddb.client.send(new ddb.UpdateCommand({
+    TableName: tableName(),
+    Key: { importId },
+    UpdateExpression: 'SET claimedBy = :u, claimedAt = :at',
+    ConditionExpression: 'attribute_exists(importId)',
+    ExpressionAttributeValues: { ':u': userId, ':at': new Date(now).toISOString() },
+  }));
+}
+
+module.exports = { normalizeUsername, findByUsername, findClaimedBy, claimRecord, getRecord, getFile, getCode, listRecords, keysFor, S3_PREFIX, IMPORT_ID_PATTERN };

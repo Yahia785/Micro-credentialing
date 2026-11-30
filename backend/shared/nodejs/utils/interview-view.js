@@ -241,7 +241,7 @@ function toAdminInterview(meta, turns, { code = null, now = Date.now() } = {}) {
     // host.v7: what the analysis of the code found, the runs the agent chose (with its reasons) and what the calls cost; null for other versions
     analysis: meta.analysis || null,
     // The student left the page (or confirmed leaving): the interview ended there, with the answers given until then
-    abandoned: meta.status === 'abandoned' ? { at: meta.endedAt || null, reason: meta.endReason || null } : null,
+    abandoned: meta.status === 'abandoned' ? { at: meta.abandonedAt || meta.endedAt || null, reason: meta.endReason || null, ...(meta.abandoned === true && { lastAnsweredStep: meta.lastAnsweredStep || null }) } : null,
     review,
     // the webcam and screen recording of the session: { status, webcamKey, screenKey, ... } or null when none was ever started
     recording: meta.recording || null,

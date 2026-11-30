@@ -156,3 +156,33 @@ describe('the assessment views', () => {
     expect(student).not.toHaveProperty('previewUserIds');
   });
 });
+
+describe('the student side (A2StudentFunction) and the sweep', () => {
+  it('reads S3 under a2-pilot/* only, writes only a claim (UpdateItem) to ImportedSubmissions, and uses no managed S3 or CRUD policy on it', () => {
+    const statements = statementsOf('A2StudentFunction');
+    const s3 = statements.filter((st) => [].concat(st.Action).some((a) => String(a).startsWith('s3:')));
+    expect(s3).toHaveLength(1);
+    expect(s3[0].Action).toEqual(['s3:GetObject']);
+    expect(s3[0].Resource).toEqual(['arn:aws:s3:::micro-credentialing-recordings/a2-pilot/*']);
+    const imported = statements.find((st) => [].concat(st.Action).includes('dynamodb:UpdateItem'));
+    expect(imported.Action).toEqual(['dynamodb:GetItem', 'dynamodb:Query', 'dynamodb:UpdateItem']);
+    expect(imported.Action).not.toContain('dynamodb:PutItem');
+    expect(imported.Action).not.toContain('dynamodb:DeleteItem');
+    (resources.A2StudentFunction.Properties.Policies || []).forEach((p) => {
+      expect(p.S3CrudPolicy || p.S3ReadPolicy || p.S3FullAccessPolicy).toBeUndefined();
+      if (p.DynamoDBCrudPolicy) expect(p.DynamoDBCrudPolicy.TableName.Ref).toBe('InterviewsTable');
+    });
+  });
+
+  it('the admin list only reads, and the sweep runs on a schedule with access to the Interviews table only', () => {
+    expect(resources.A2AdminIssuesFunction.Properties.Policies.some((p) => p.DynamoDBCrudPolicy)).toBe(false);
+    expect(statementsOf('A2AdminIssuesFunction')).toHaveLength(0);
+    expect(Object.values(resources.A2AbandonSweepFunction.Properties.Events).map((e) => e.Type)).toEqual(['Schedule']);
+    expect(resources.A2AbandonSweepFunction.Properties.Policies).toEqual([{ DynamoDBCrudPolicy: { TableName: { Ref: 'InterviewsTable' } } }]);
+  });
+
+  it('ImportedSubmissions has the claimedBy index', () => {
+    const indexes = resources.ImportedSubmissionsTable.Properties.GlobalSecondaryIndexes.map((i) => i.IndexName).sort();
+    expect(indexes).toEqual(['ClaimedByIndex', 'GithubUsernameIndex']);
+  });
+});

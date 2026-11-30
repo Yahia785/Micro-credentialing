@@ -1,6 +1,7 @@
 // An in-memory stand-in for db/interviews.js (same functions the interview service calls), for the A2 tests and the scripted local run.
 // It keeps the META item and the turns of each interview, applies the same updates the real transactions do, and checks the same conditions
 // (turn count, in progress, still preparing).
+const { AppError } = require('../../utils/errors');
 const clone = (value) => JSON.parse(JSON.stringify(value));
 
 function makeMemoryInterviews() {
@@ -8,11 +9,11 @@ function makeMemoryInterviews() {
   let counter = 0;
   const api = {
     store,
-    reset: () => { store.clear(); counter = 0; },
+    reset: () => { store.clear(); counter = 0; api.misses.length = 0; },
     interviewIdFor: (submissionId) => `int_${submissionId}`,
     practiceInterviewId: () => { counter += 1; return `intp_memory${counter}`; },
     async createInterview(meta, firstTurn) {
-      if (store.has(meta.interviewId)) throw new Error('exists');
+      if (store.has(meta.interviewId)) throw new AppError('An interview already exists for this submission', 409);
       store.set(meta.interviewId, { meta: clone(meta), turns: [clone({ ...firstTurn, sk: 'T#0001' })] });
       return meta;
     },
@@ -33,12 +34,15 @@ function makeMemoryInterviews() {
     },
     async skipPrepare(interviewId) { const e = store.get(interviewId); if (!e || e.meta.prepareStatus !== 'preparing') return false; e.meta.prepareStatus = 'skipped'; return true; },
     async startInterviewClock(interviewId, { startedAt, deadline }) { const e = store.get(interviewId); if (!e || e.meta.deadline) return false; Object.assign(e.meta, { startedAt, deadline }); return true; },
-    async endInterview(interviewId, { status, endReason, now }) {
+    async endInterview(interviewId, { status, endReason, now, extra = {} }) {
       const e = store.get(interviewId);
       if (!e || e.meta.status !== 'in_progress') return false;
-      Object.assign(e.meta, { status, endReason, endedAt: new Date(now).toISOString() });
+      Object.assign(e.meta, { status, endReason, endedAt: new Date(now).toISOString() }, clone(extra));
       return true;
     },
+    misses: [],
+    async saveLookupMiss(miss) { api.misses.push({ sk: 'NF#', ...miss, at: new Date(miss.now).toISOString() }); },
+    async scanMetaAndMisses() { return [...store.values()].map((e) => ({ sk: 'META', ...clone(e.meta) })).concat(api.misses); },
     async getInterviewBySubmission() { return null; },
     async listInterviewsBySubmission() { return []; },
   };

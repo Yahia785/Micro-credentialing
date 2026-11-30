@@ -1796,6 +1796,162 @@ Resources:
                 - "arn:aws:s3:::micro-credentialing-recordings/a2-pilot/*"
 
   # ------------------------------------------
+  # LAMBDA: Interview-only flow, student side (A2 pilot): state, GitHub username lookup, link the submission, start the one interview
+  # ------------------------------------------
+  A2StudentFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: functions/a2/student/
+      Handler: index.handler
+      Description: Student side of the interview-only assessment (state, username lookup, linking the submission, starting the interview)
+      Timeout: 25
+      Environment:
+        Variables:
+          PREPARE_INTERVIEW_FUNCTION: !Ref PrepareInterviewFunction
+      Events:
+        A2StudentState:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MicroCredentialingAPI
+            Path: /a2/student
+            Method: GET
+            Auth:
+              Authorizer: CognitoAuthorizer
+        A2StudentLookup:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MicroCredentialingAPI
+            Path: /a2/student/lookup
+            Method: POST
+            Auth:
+              Authorizer: CognitoAuthorizer
+        A2StudentClaim:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MicroCredentialingAPI
+            Path: /a2/student/claim
+            Method: POST
+            Auth:
+              Authorizer: CognitoAuthorizer
+        A2StudentStart:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MicroCredentialingAPI
+            Path: /a2/student/start
+            Method: POST
+            Auth:
+              Authorizer: CognitoAuthorizer
+        OptionsA2Student:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MicroCredentialingAPI
+            Path: /a2/student
+            Method: OPTIONS
+            Auth:
+              Authorizer: NONE
+        OptionsA2StudentLookup:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MicroCredentialingAPI
+            Path: /a2/student/lookup
+            Method: OPTIONS
+            Auth:
+              Authorizer: NONE
+        OptionsA2StudentClaim:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MicroCredentialingAPI
+            Path: /a2/student/claim
+            Method: OPTIONS
+            Auth:
+              Authorizer: NONE
+        OptionsA2StudentStart:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MicroCredentialingAPI
+            Path: /a2/student/start
+            Method: OPTIONS
+            Auth:
+              Authorizer: NONE
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref InterviewsTable
+        - DynamoDBReadPolicy:
+            TableName: Milestones
+        - DynamoDBReadPolicy:
+            TableName: Users
+        # The imported records: read them, and write only the claim (UpdateItem) on a record. The code is read in S3 under a2-pilot/* only.
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+                - dynamodb:UpdateItem
+              Resource:
+                - !GetAtt ImportedSubmissionsTable.Arn
+                - !Sub "${ImportedSubmissionsTable.Arn}/index/*"
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource:
+                - "arn:aws:s3:::micro-credentialing-recordings/a2-pilot/*"
+            - Effect: Allow
+              Action:
+                - lambda:InvokeFunction
+              Resource:
+                - !GetAtt PrepareInterviewFunction.Arn
+
+  # ------------------------------------------
+  # LAMBDA: Interview-only flow, admin list of what needs a look
+  # ------------------------------------------
+  A2AdminIssuesFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: functions/a2/admin-issues/
+      Handler: index.handler
+      Description: Admin list - usernames not found, abandoned interviews, recording problems, system errors (admin only)
+      Events:
+        A2AdminIssues:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MicroCredentialingAPI
+            Path: /a2/admin/issues
+            Method: GET
+            Auth:
+              Authorizer: CognitoAuthorizer
+        OptionsA2AdminIssues:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MicroCredentialingAPI
+            Path: /a2/admin/issues
+            Method: OPTIONS
+            Auth:
+              Authorizer: NONE
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref InterviewsTable
+        - DynamoDBReadPolicy:
+            TableName: Users
+
+  # ------------------------------------------
+  # LAMBDA: Flags interview-only interviews whose time limit passed without a finish as abandoned (scheduled, not an API route)
+  # ------------------------------------------
+  A2AbandonSweepFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: functions/a2/sweep/
+      Handler: index.handler
+      Description: Every 5 minutes, flags unfinished interview-only interviews past their time limit as abandoned
+      Events:
+        Every5Minutes:
+          Type: Schedule
+          Properties:
+            Schedule: rate(5 minutes)
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref InterviewsTable
+
+  # ------------------------------------------
   # LAMBDA: Save the recording status of an interview (owner)
   # ------------------------------------------
   SaveInterviewRecordingFunction:
@@ -2190,6 +2346,8 @@ Resources:
           AttributeType: S
         - AttributeName: githubUsername
           AttributeType: S
+        - AttributeName: claimedBy
+          AttributeType: S
       KeySchema:
         - AttributeName: importId
           KeyType: HASH
@@ -2200,6 +2358,13 @@ Resources:
               KeyType: HASH
           Projection:
             ProjectionType: ALL
+        # Which record a student linked to their account (claimedBy is set when they confirm "this is my code").
+        - IndexName: ClaimedByIndex
+          KeySchema:
+            - AttributeName: claimedBy
+              KeyType: HASH
+          Projection:
+            ProjectionType: KEYS_ONLY
 
 # ==========================================
 # OUTPUTS

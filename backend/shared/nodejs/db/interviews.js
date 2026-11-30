@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 const { DynamoDBClient } = require('@aws-sdk/client-dynamodb');
 const {
-  DynamoDBDocumentClient, GetCommand, QueryCommand, UpdateCommand, TransactWriteCommand,
+  DynamoDBDocumentClient, GetCommand, QueryCommand, UpdateCommand, TransactWriteCommand, PutCommand, ScanCommand,
 } = require('@aws-sdk/lib-dynamodb');
 const { AppError } = require('../utils/errors');
 
@@ -10,6 +10,7 @@ const dynamodb = DynamoDBDocumentClient.from(client);
 
 const META_SK = 'META';
 const TURN_PREFIX = 'T#';
+const LOOKUP_MISS_PREFIX = 'NF#';
 
 /** One interview per submission: the ID is derived, so a conditional put enforces it atomically. */
 function interviewIdFor(submissionId) {
@@ -180,20 +181,28 @@ async function appendTurns({ interviewId, expectedTurnCount, turns, metaUpdates,
 }
 
 /** Mark an in-progress interview as finished without adding turns. Returns false if it already ended. */
-async function endInterview(interviewId, { status, endReason, now = Date.now() }) {
+async function endInterview(interviewId, { status, endReason, now = Date.now(), extra = {} }) {
+  const names = { '#status': 'status' };
+  const values = {
+    ':status': status,
+    ':reason': endReason,
+    ':endedAt': new Date(now).toISOString(),
+    ':inProgress': 'in_progress',
+  };
+  let extraSet = '';
+  Object.entries(extra).forEach(([field, value], i) => {
+    names[`#x${i}`] = field;
+    values[`:x${i}`] = value;
+    extraSet += `, #x${i} = :x${i}`;
+  });
   try {
     await dynamodb.send(new UpdateCommand({
       TableName: table(),
       Key: { interviewId, sk: META_SK },
-      UpdateExpression: 'SET #status = :status, endReason = :reason, endedAt = :endedAt, updatedAt = :endedAt',
+      UpdateExpression: `SET #status = :status, endReason = :reason, endedAt = :endedAt, updatedAt = :endedAt${extraSet}`,
       ConditionExpression: '#status = :inProgress',
-      ExpressionAttributeNames: { '#status': 'status' },
-      ExpressionAttributeValues: {
-        ':status': status,
-        ':reason': endReason,
-        ':endedAt': new Date(now).toISOString(),
-        ':inProgress': 'in_progress',
-      },
+      ExpressionAttributeNames: names,
+      ExpressionAttributeValues: values,
     }));
     return true;
   } catch (error) {
@@ -332,7 +341,42 @@ async function saveRecording(interviewId, recording) {
   return recording;
 }
 
+/** A username a student typed that matched no usable submission: kept for the admin list. */
+async function saveLookupMiss({ userId, username, reason, now = Date.now() }) {
+  const at = new Date(now).toISOString();
+  const expiresAt = expiresAtFor(now);
+  await dynamodb.send(new PutCommand({
+    TableName: table(),
+    Item: {
+      interviewId: `a2nf_${userId}`,
+      sk: `${LOOKUP_MISS_PREFIX}${at}#${crypto.randomBytes(3).toString('hex')}`,
+      userId, username: String(username).slice(0, 100), reason, at,
+      ...(expiresAt && { expiresAt }),
+    },
+  }));
+}
+
+/** Every META item and every lookup miss (a small table: the admin list and the abandon sweep read it whole). */
+async function scanMetaAndMisses() {
+  const items = [];
+  let lastKey;
+  do {
+    const result = await dynamodb.send(new ScanCommand({
+      TableName: table(),
+      FilterExpression: 'sk = :meta OR begins_with(sk, :miss)',
+      ExpressionAttributeValues: { ':meta': META_SK, ':miss': LOOKUP_MISS_PREFIX },
+      ...(lastKey && { ExclusiveStartKey: lastKey }),
+    }));
+    items.push(...(result.Items || []));
+    lastKey = result.LastEvaluatedKey;
+  } while (lastKey);
+  return items;
+}
+
 module.exports = {
+  saveLookupMiss,
+  scanMetaAndMisses,
+  LOOKUP_MISS_PREFIX,
   saveRecording,
   saveInterviewReview,
   startInterviewClock,

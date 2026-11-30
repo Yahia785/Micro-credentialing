@@ -270,4 +270,20 @@ function positionAt(meta, index) {
   return planConfig.shownMain(meta.a2Plan, asked[index]);
 }
 
-module.exports = { isInterviewOnly, assertInterviewOnlyAssessment, newImportedInterview, answerStep, applyRuntime, mismatchCount, labelOf, routeCase, positionAt, CASE_MEANING, RESULT };
+/** The last step the student answered, from the per-function log: { question, function, step, type } or null when nothing was answered. */
+function lastAnsweredStep(a2Log) {
+  let last = null;
+  for (const q of Array.isArray(a2Log) ? a2Log : []) {
+    for (const step of q.path || []) {
+      if (step.studentAnswer !== null && step.studentAnswer !== undefined) last = { question: q.index, function: q.function, step: step.step, type: step.type };
+    }
+  }
+  return last;
+}
+
+/** What is stored on an interview-only interview that ended without a finish (the student left, or the time ran out): the flag, when, and where. */
+function abandonFields(meta, now) {
+  return { abandoned: true, abandonedAt: new Date(now).toISOString(), lastAnsweredStep: lastAnsweredStep(meta.a2Log) };
+}
+
+module.exports = { lastAnsweredStep, abandonFields, isInterviewOnly, assertInterviewOnlyAssessment, newImportedInterview, answerStep, applyRuntime, mismatchCount, labelOf, routeCase, positionAt, CASE_MEANING, RESULT };
