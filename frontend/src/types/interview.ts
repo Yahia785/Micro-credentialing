@@ -322,6 +322,43 @@ export interface ImportedRecord {
 }
 
 /** GET /interviews/{id} for an admin. */
+/** The last step an interview-only student answered before the interview was abandoned. */
+export interface A2LastStep {
+  question: number;
+  function: string;
+  step: string;
+  type: string;
+}
+
+/** What the student side of an interview-only assessment knows about this student. */
+export interface A2StudentState {
+  claimed: boolean;
+  interview: { interviewId: string; status: InterviewStatus; abandoned: boolean } | null;
+  /** True when this very call found an unfinished interview and submitted it as abandoned. */
+  justAbandoned: boolean;
+  timeLimitMinutes: number | null;
+}
+
+export type A2LookupResult = { found: true; importId: string; code: string } | { found: false; message: string };
+
+export interface A2StartResult {
+  interviewId: string;
+  sessionKey: string;
+  timeLimitMinutes: number;
+  prepareStatus: string;
+}
+
+/** One row of the admin list of what needs a look in the interview-only flow. */
+export interface A2IssueRow {
+  kind: 'not_found' | 'interview';
+  userId: string;
+  user: string;
+  at: string;
+  interviewId: string | null;
+  username: string | null;
+  issues: string[];
+}
+
 /** The webcam and screen recording of an interview session, as stored on the interview. */
 export type RecordingStatus = 'started' | 'uploaded' | 'partial' | 'failed';
 
@@ -383,7 +420,7 @@ export interface AdminInterview {
   /** host.v7: the findings, the runs the agent chose and what the step cost; null for the other prompt versions. */
   analysis?: CodeAnalysis | null;
   /** The student left the page (or confirmed leaving): when. Their answers until then are in the questions below. */
-  abandoned?: { at: string | null; reason: string | null } | null;
+  abandoned?: { at: string | null; reason: string | null; lastAnsweredStep?: A2LastStep | null } | null;
   /** The instructor's saved review, or null before anything was saved. */
   review: InterviewReview | null;
   mainQuestions: AdminMainQuestion[];

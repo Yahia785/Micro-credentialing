@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import type { FormEvent } from 'react';
+import { useNavigate } from 'react-router';
 import { CourseNotSavedError } from '../../api/assessments';
 import type { Assessment, CodingAssessment } from '../../types/assessment';
 import type { CompletedMilestone } from '../../types/user';
@@ -75,7 +76,8 @@ export function AssessmentCard({
   const [courseError, setCourseError] = useState<string | null>(null);
   const [practiceOpen, setPracticeOpen] = useState(false);
   const listId = useId();
-  // An interview-only assessment is not started by writing code: admins practise it on an imported student; students wait for their instructor.
+  const navigate = useNavigate();
+  // An interview-only assessment is not started by writing code: admins practise it on an imported student; students start the interview from here.
   const interviewOnly = assessment.kind === 'coding' && assessment.interviewOnly === true;
 
   const startEditingCourse = () => {
@@ -115,9 +117,18 @@ export function AssessmentCard({
 
           <div className={styles.actions}>
             {interviewOnly ? (
-              isAdmin && (
-                <Button size="sm" variant="primary" aria-expanded={practiceOpen} onClick={() => setPracticeOpen((open) => !open)}>
-                  {practiceOpen ? 'Hide practice list' : 'Practice as a student'}
+              isAdmin ? (
+                <>
+                  <Button size="sm" variant="primary" aria-expanded={practiceOpen} onClick={() => setPracticeOpen((open) => !open)}>
+                    {practiceOpen ? 'Hide practice list' : 'Practice as a student'}
+                  </Button>
+                  <Button size="sm" variant="secondary" onClick={() => navigate('/admin/code-interview-issues')}>
+                    What needs a look
+                  </Button>
+                </>
+              ) : (
+                <Button size="sm" variant="primary" onClick={() => navigate(`/code-interview/${encodeURIComponent(assessment.milestoneId)}`)}>
+                  Start interview
                 </Button>
               )
             ) : (

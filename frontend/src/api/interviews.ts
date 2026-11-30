@@ -1,5 +1,9 @@
 import { getAuthToken, API_BASE } from './config';
 import type {
+  A2IssueRow,
+  A2LookupResult,
+  A2StartResult,
+  A2StudentState,
   AdminInterview,
   AnswerResult,
   ImportedRecord,
@@ -142,4 +146,30 @@ export function getInterviewRecordingUrls(interviewId: string) {
   return request<{ recording: InterviewRecording | null; urls: { webcam?: string; screen?: string } }>(
     `/interviews/${encodeURIComponent(interviewId)}/recording-urls`,
   );
+}
+
+/** Student, interview-only assessment: what this student has (linked record, interview). An unfinished interview is submitted as abandoned here. */
+export function getA2StudentState(milestoneId: string) {
+  return request<A2StudentState>(`/a2/student?milestoneId=${encodeURIComponent(milestoneId)}`);
+}
+
+/** The code of the submission of a GitHub username (any case), or why none was found. */
+export function lookupA2Username(milestoneId: string, username: string) {
+  return request<A2LookupResult>('/a2/student/lookup', { method: 'POST', body: { milestoneId, username } });
+}
+
+/** "Yes, this is my code": links the record to the signed-in student. */
+export function claimA2Record(milestoneId: string, importId: string) {
+  return request<{ claimed: boolean }>('/a2/student/claim', { method: 'POST', body: { milestoneId, importId } });
+}
+
+/** Creates the student's one interview from the linked record. The session key stays in memory only. */
+export function startA2Interview(milestoneId: string) {
+  return request<A2StartResult>('/a2/student/start', { method: 'POST', body: { milestoneId } });
+}
+
+/** Admins only: what needs a look in the interview-only flow. */
+export async function getA2Issues() {
+  const data = await request<{ rows: A2IssueRow[] }>('/a2/admin/issues');
+  return data.rows;
 }

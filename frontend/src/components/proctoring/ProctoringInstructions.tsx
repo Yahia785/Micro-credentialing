@@ -4,12 +4,18 @@ import styles from './ProctoringInstructions.module.css';
 
 interface ProctoringInstructionsProps {
   problemTitle: string;
+  /** Replaces the "Before you start" text (the interview-only flow). Without it the coding-flow text is shown. */
+  intro?: { title: string; items: string[] };
+  /** The label of the start button (default "Start assessment"). */
+  startLabel?: string;
   onProceed: (webcamStream: MediaStream, screenStream: MediaStream) => void;
   onCancel: () => void;
 }
 
 export function ProctoringInstructions({ 
   problemTitle, 
+  intro,
+  startLabel = 'Start assessment',
   onProceed, 
   onCancel 
 }: ProctoringInstructionsProps) {
@@ -188,12 +194,18 @@ export function ProctoringInstructions({
           </p>
         </header>
 
-        <Alert variant="info" title="Before you start">
+        <Alert variant="info" title={intro ? intro.title : 'Before you start'}>
           <ul className={styles.list}>
-            <li>This assessment is proctored to keep it fair for everyone.</li>
-            <li>Your camera, microphone and screen are recorded until you submit.</li>
-            <li>Your instructors review the recordings.</li>
-            <li>You need to allow all three to start.</li>
+            {intro ? (
+              intro.items.map((item) => <li key={item}>{item}</li>)
+            ) : (
+              <>
+                <li>This assessment is proctored to keep it fair for everyone.</li>
+                <li>Your camera, microphone and screen are recorded until you submit.</li>
+                <li>Your instructors review the recordings.</li>
+                <li>You need to allow all three to start.</li>
+              </>
+            )}
           </ul>
         </Alert>
 
@@ -268,7 +280,7 @@ export function ProctoringInstructions({
               Cancel
             </Button>
             <Button onClick={handleProceed} disabled={!canProceed} aria-describedby={blockedReason ? reasonId : undefined}>
-              Start assessment
+              {startLabel}
             </Button>
           </div>
         </footer>

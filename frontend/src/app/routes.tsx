@@ -3,7 +3,9 @@ import type { RouteObject } from 'react-router';
 import { AppLayout } from './AppLayout';
 import { RequireAdmin } from './RequireAdmin';
 import { AdminReviewsPage } from '../pages/AdminReviewsPage';
+import { A2IssuesPage } from '../pages/A2IssuesPage';
 import { AssessmentsPage } from '../pages/AssessmentsPage';
+import { CodeInterviewPage } from '../pages/CodeInterviewPage';
 import { CredentialsPage } from '../pages/CredentialsPage';
 import { InterviewReviewPage } from '../pages/InterviewReviewPage';
 import { ImportedInterviewReviewPage } from '../pages/ImportedInterviewReviewPage';
@@ -97,6 +99,21 @@ export const router = createBrowserRouter([
           </RequireAdmin>
         ),
         handle: { title: 'Interview review' } satisfies RouteHandle,
+      },
+      {
+        path: 'admin/code-interview-issues',
+        element: (
+          <RequireAdmin>
+            <A2IssuesPage />
+          </RequireAdmin>
+        ),
+        handle: { title: 'Code Interview: what needs a look' } satisfies RouteHandle,
+      },
+      // The student side of the interview-only assessment (A2 pilot): link the submission, then take the one interview.
+      {
+        path: 'code-interview/:milestoneId',
+        element: <CodeInterviewPage />,
+        handle: { title: 'Code Interview' } satisfies RouteHandle,
       },
       ...devRoutes,
       {

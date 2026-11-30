@@ -219,6 +219,16 @@ export function ImportedInterviewReviewPage() {
                 <dd>{formatDateTime(interview.endedAt)}</dd>
               </div>
             </dl>
+            {interview.abandoned && (
+              <Alert variant="warning" title="Abandoned">
+                <p className={styles.muted}>
+                  The student left before finishing{interview.abandoned.at ? ` (${formatDateTime(interview.abandoned.at)})` : ''}. Their answers up to then are kept.{' '}
+                  {interview.abandoned.lastAnsweredStep
+                    ? `Last answered step: ${interview.abandoned.lastAnsweredStep.function}, ${interview.abandoned.lastAnsweredStep.step} (question ${interview.abandoned.lastAnsweredStep.question}).`
+                    : 'Nothing had been answered.'}
+                </p>
+              </Alert>
+            )}
             {questions.length > 0 && <SummaryTable questions={questions} />}
           </Card>
 

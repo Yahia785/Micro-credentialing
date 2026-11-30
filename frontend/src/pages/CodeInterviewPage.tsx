@@ -1,0 +1,325 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
+import { useNavigate, useParams } from 'react-router';
+import {
+  InterviewApiError,
+  abandonInterview,
+  answerInterview,
+  claimA2Record,
+  getA2StudentState,
+  getStudentInterview,
+  lookupA2Username,
+  startA2Interview,
+} from '../api/interviews';
+import { CodePanel } from '../components/interview/CodePanel';
+import { InterviewChat } from '../components/interview/InterviewChat';
+import { InterviewTimer } from '../components/interview/InterviewTimer';
+import { RecordingUploadScreen } from '../components/interview/RecordingUploadScreen';
+import { ProctoringInstructions } from '../components/proctoring/ProctoringInstructions';
+import { Alert, Badge, Button, Card, FormField, Input, PageHeader, Spinner } from '../components/ui';
+import { WorkspaceShell } from '../components/workspace/WorkspaceShell';
+import { useInterviewController } from '../hooks/useInterviewController';
+import { LEAVE_FINAL_MESSAGE, useInterviewLeaveGuard } from '../hooks/useInterviewLeaveGuard';
+import { useInterviewRecorder } from '../hooks/useInterviewRecorder';
+import { chatFromStudentView, progressLabel } from '../utils/interview';
+import { stopStreams, type RecordingStreams } from '../utils/recordingHandoff';
+import styles from './CodeInterviewPage.module.css';
+
+const POLL_MS = 2000;
+const PREPARE_WAIT_MS = 90000;
+const LEAVE_UPLOADING_MESSAGE = 'Leaving now stops the recording upload.';
+
+const BEFORE_YOU_BEGIN = {
+  title: 'Before you begin',
+  items: [
+    'In this session, an AI agent will ask you a few questions about code you already submitted. You type your answers. The session lasts up to 20 minutes.',
+    'Your screen and webcam are recorded for the whole session. The recording is used only to check academic integrity and is deleted after review.',
+    'To start, we need your permission to record your screen and webcam. Your browser will ask for this when you click Start.',
+    'This activity is optional. If you do not want to take part, you can close this page.',
+  ],
+};
+
+type Phase = 'loading' | 'error' | 'closed' | 'completed' | 'username' | 'confirm' | 'gate' | 'starting' | 'preparing' | 'active';
+
+const errorText = (error: unknown) => (error instanceof Error && error.message ? error.message : 'Something went wrong. Please try again.');
+
+/**
+ * The student's side of the interview-only assessment: link the submission to the account (type the GitHub username, confirm the code),
+ * the permission page, then the one interview, recorded, and the upload. There is no resuming: coming back to an unfinished interview
+ * submits it as it is, and a finished one is never started again.
+ */
+export function CodeInterviewPage() {
+  const { milestoneId = '' } = useParams();
+  const navigate = useNavigate();
+  const [phase, setPhase] = useState<Phase>('loading');
+  const [message, setMessage] = useState<string | null>(null);
+  const [username, setUsername] = useState('');
+  const [lookingUp, setLookingUp] = useState(false);
+  const [notFound, setNotFound] = useState<string | null>(null);
+  const [found, setFound] = useState<{ importId: string; code: string } | null>(null);
+  const [claiming, setClaiming] = useState(false);
+  const [streams, setStreams] = useState<RecordingStreams | null>(null);
+  const [interviewId, setInterviewId] = useState('');
+  const [timeLimit, setTimeLimit] = useState<number | null>(null);
+  const idRef = useRef('');
+  // The session key lives in memory only: a reload loses it, which is the point (an interview is not resumed).
+  const keyRef = useRef<string | undefined>(undefined);
+  const loadedRef = useRef(false);
+
+  const recorder = useInterviewRecorder(interviewId, streams);
+  const { finish } = recorder;
+
+  const { chat, loading, loadError, sending, sendError, reload, sendAnswer } = useInterviewController({
+    load: async () => chatFromStudentView(await getStudentInterview(idRef.current, { sessionKey: keyRef.current })),
+    send: (answer, timing) => answerInterview(idRef.current, answer, timing, keyRef.current),
+  });
+
+  // What this student has. Asked once, when the page opens: an unfinished interview found here is submitted as abandoned by the server.
+  useEffect(() => {
+    if (loadedRef.current) return;
+    loadedRef.current = true;
+    getA2StudentState(milestoneId)
+      .then((state) => {
+        setTimeLimit(state.timeLimitMinutes);
+        if (state.interview) setPhase(state.justAbandoned ? 'closed' : 'completed');
+        else setPhase(state.claimed ? 'gate' : 'username');
+      })
+      .catch((error: unknown) => {
+        setMessage(error instanceof InterviewApiError && error.status === 404 ? 'This assessment is not available.' : errorText(error));
+        setPhase('error');
+      });
+  }, [milestoneId]);
+
+  const lookUp = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!username.trim()) return;
+    setLookingUp(true);
+    setNotFound(null);
+    try {
+      const result = await lookupA2Username(milestoneId, username);
+      if (result.found) {
+        setFound({ importId: result.importId, code: result.code });
+        setPhase('confirm');
+      } else {
+        setNotFound(result.message);
+      }
+    } catch (error) {
+      if (error instanceof InterviewApiError && error.status === 409) setPhase('gate');
+      else setNotFound(errorText(error));
+    } finally {
+      setLookingUp(false);
+    }
+  };
+
+  const confirmCode = async () => {
+    if (!found) return;
+    setClaiming(true);
+    try {
+      await claimA2Record(milestoneId, found.importId);
+      setPhase('gate');
+    } catch (error) {
+      if (error instanceof InterviewApiError && error.status === 409) setPhase('gate');
+      else setNotFound(errorText(error));
+    } finally {
+      setClaiming(false);
+    }
+  };
+
+  const openInterview = useCallback(async () => {
+    const result = await reload();
+    if ('chat' in result) {
+      setPhase('active');
+    } else {
+      setMessage(result.error.message);
+      setPhase('error');
+    }
+  }, [reload]);
+
+  const begin = async (granted: RecordingStreams) => {
+    setStreams(granted);
+    setPhase('starting');
+    try {
+      const started = await startA2Interview(milestoneId);
+      idRef.current = started.interviewId;
+      keyRef.current = started.sessionKey;
+      setTimeLimit(started.timeLimitMinutes);
+      setInterviewId(started.interviewId);
+      setPhase('preparing');
+    } catch (error) {
+      stopStreams(granted);
+      setStreams(null);
+      if (error instanceof InterviewApiError && error.status === 409) {
+        setPhase('completed');
+        return;
+      }
+      setMessage(errorText(error));
+      setPhase('error');
+    }
+  };
+
+  // Wait until the questions are ready (the server runs the code in the background), at most 90 seconds, then open the interview. Opening starts its clock.
+  useEffect(() => {
+    if (phase !== 'preparing') return undefined;
+    const startedAt = Date.now();
+    let cancelled = false;
+    let timer: number | undefined;
+    const tick = async () => {
+      if (cancelled) return;
+      try {
+        const view = await getStudentInterview(idRef.current, { peek: true });
+        if (!cancelled && view.prepareStatus && view.prepareStatus !== 'preparing') {
+          void openInterview();
+          return;
+        }
+      } catch {
+        // A failed poll is tried again until the wait is over.
+      }
+      if (Date.now() - startedAt >= PREPARE_WAIT_MS) {
+        if (!cancelled) void openInterview();
+        return;
+      }
+      if (!cancelled) timer = window.setTimeout(() => void tick(), POLL_MS);
+    };
+    timer = window.setTimeout(() => void tick(), 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [phase, openInterview]);
+
+  const inProgress = phase === 'active' && chat?.status === 'in_progress';
+  const ended = phase === 'active' && !!chat && chat.status !== 'in_progress';
+  const uploading = recorder.phase === 'uploading';
+  const showUpload = ended && recorder.phase !== 'idle';
+
+  // Leaving while the interview runs ends it for good (it is submitted as it is); while the upload runs only the browser's own warning matters.
+  useInterviewLeaveGuard(inProgress || phase === 'preparing' || uploading, {
+    message: uploading ? LEAVE_UPLOADING_MESSAGE : LEAVE_FINAL_MESSAGE,
+    onConfirm: uploading ? undefined : () => abandonInterview(idRef.current),
+  });
+
+  // The interview ended (finished or time up): stop recording and upload. Never changes the interview.
+  useEffect(() => {
+    if (ended) void finish();
+  }, [ended, finish]);
+
+  const leave = () => navigate('/assessments');
+  const progress = progressLabel(chat);
+
+  if (phase === 'gate') {
+    return <ProctoringInstructions problemTitle="Code Interview" intro={BEFORE_YOU_BEGIN} startLabel="Start interview" onProceed={(webcam, screen) => void begin({ webcam, screen })} onCancel={leave} />;
+  }
+
+  if (phase === 'starting' || phase === 'preparing' || phase === 'active') {
+    return (
+      <WorkspaceShell
+        label="Code interview"
+        exit={undefined}
+        title="Code interview"
+        badges={progress ? <Badge variant="info">{progress}</Badge> : undefined}
+        status={inProgress ? <InterviewTimer chat={chat} frozen={sending} /> : undefined}
+      >
+        {showUpload ? (
+          <div className={styles.scrollBody}>
+            <RecordingUploadScreen phase={recorder.phase} files={recorder.files} outcome={recorder.outcome} failure={recorder.failure} onRetry={recorder.retry} onDone={leave} doneLabel="Close" />
+          </div>
+        ) : phase === 'active' && chat ? (
+          <InterviewChat
+            chat={chat}
+            code={chat.status === 'in_progress' ? chat.code : null}
+            codeTitle="functions.cpp"
+            sending={sending}
+            sendError={sendError}
+            loadError={loadError}
+            reloading={loading}
+            onSend={sendAnswer}
+            onReload={reload}
+            endedPanel={
+              <div className={styles.ended} role="status">
+                <h2 className={styles.endedTitle}>You have completed the interview. Thank you.</h2>
+                <Button onClick={leave}>Close</Button>
+              </div>
+            }
+          />
+        ) : (
+          <div className={styles.scrollBody}>
+            <div className={styles.loading}>
+              <Spinner decorative />
+              <p className={styles.loadingText} role="status">
+                Preparing your questions… please keep this tab open{timeLimit ? `. The ${timeLimit} minutes start when the first question appears.` : '.'}
+              </p>
+            </div>
+          </div>
+        )}
+      </WorkspaceShell>
+    );
+  }
+
+  return (
+    <div className={styles.page}>
+      <PageHeader title="Code Interview" subtitle="An interview about code you already submitted" />
+      {phase === 'loading' && (
+        <p className={styles.muted} role="status">
+          <Spinner size="sm" decorative /> Loading…
+        </p>
+      )}
+      {phase === 'error' && (
+        <Alert variant="danger" title="Something went wrong">
+          <p className={styles.text}>{message}</p>
+          <Button size="sm" variant="secondary" onClick={leave}>
+            Back to assessments
+          </Button>
+        </Alert>
+      )}
+      {phase === 'closed' && (
+        <Card headingLevel={2} title="Interview closed">
+          <p className={styles.text}>Your interview was closed before it finished. It has been submitted with the answers you gave.</p>
+          <Button onClick={leave}>Back to assessments</Button>
+        </Card>
+      )}
+      {phase === 'completed' && (
+        <Card headingLevel={2} title="Interview complete">
+          <p className={styles.text}>You have completed the interview. Thank you.</p>
+          <Button onClick={leave}>Back to assessments</Button>
+        </Card>
+      )}
+      {phase === 'username' && (
+        <Card headingLevel={2} title="Find your submission">
+          <form className={styles.form} onSubmit={(event) => void lookUp(event)}>
+            <FormField label="Your GitHub username" hint="The username you used for the assignment.">
+              <Input value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="off" maxLength={100} />
+            </FormField>
+            {notFound && <Alert variant="warning">{notFound}</Alert>}
+            <div>
+              <Button type="submit" loading={lookingUp} disabled={lookingUp || !username.trim()}>
+                {lookingUp ? 'Looking…' : 'Find my submission'}
+              </Button>
+            </div>
+          </form>
+        </Card>
+      )}
+      {phase === 'confirm' && found && (
+        <Card headingLevel={2} title="Is this your code?">
+          <CodePanel title="functions.cpp" code={found.code} collapsible={false} />
+          {notFound && <Alert variant="danger">{notFound}</Alert>}
+          <div className={styles.actions}>
+            <Button onClick={() => void confirmCode()} loading={claiming} disabled={claiming}>
+              Yes, this is my code
+            </Button>
+            <Button
+              variant="secondary"
+              disabled={claiming}
+              onClick={() => {
+                setFound(null);
+                setNotFound(null);
+                setPhase('username');
+              }}
+            >
+              No, go back
+            </Button>
+          </div>
+        </Card>
+      )}
+    </div>
+  );
+}
