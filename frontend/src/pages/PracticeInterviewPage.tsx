@@ -4,12 +4,18 @@ import { answerInterview, getAdminInterview } from '../api/interviews';
 import { getMilestone } from '../api/milestones';
 import { InterviewChat } from '../components/interview/InterviewChat';
 import { InterviewTimer } from '../components/interview/InterviewTimer';
+import { RecordingUploadScreen } from '../components/interview/RecordingUploadScreen';
+import { ProctoringInstructions } from '../components/proctoring/ProctoringInstructions';
 import { Alert, Badge, Button, Spinner } from '../components/ui';
 import { WorkspaceShell } from '../components/workspace/WorkspaceShell';
 import { useInterviewController } from '../hooks/useInterviewController';
-import { useInterviewLeaveGuard } from '../hooks/useInterviewLeaveGuard';
+import { LEAVE_INTERVIEW_MESSAGE, useInterviewLeaveGuard } from '../hooks/useInterviewLeaveGuard';
+import { useInterviewRecorder } from '../hooks/useInterviewRecorder';
+import { clearHeldStreams, peekRecordingStreams, type RecordingStreams } from '../utils/recordingHandoff';
 import { chatFromAdminView, importedReviewPath, progressLabel, reviewPath } from '../utils/interview';
 import styles from './PracticeInterviewPage.module.css';
+
+const LEAVE_UPLOADING_MESSAGE = 'Leaving now stops the recording upload. The recording of this interview will be missing.';
 
 interface MilestoneWithInterview {
   title?: string;
@@ -33,6 +39,11 @@ export function PracticeInterviewPage() {
   // The server prepares the interview in the background (runs, and for host.v7 the analysis); its clock starts when it is ready.
   const [preparing, setPreparing] = useState(false);
   const sawInProgress = useRef(false);
+  // An interview-only practice records the webcam and the screen. The permission page ran before the interview was created (the streams
+  // were handed over); without them (a reload) it runs here first, and nothing of the interview loads before it passes.
+  const [streams, setStreams] = useState<RecordingStreams | null>(() => (submissionId === '' ? peekRecordingStreams() : null));
+  const needsGate = interviewOnly && !streams;
+  const recorder = useInterviewRecorder(interviewId, interviewOnly ? streams : null);
 
   const { chat, loading, loadError, sending, sendError, reload, sendAnswer } = useInterviewController({
     load: async () => {
@@ -49,8 +60,13 @@ export function PracticeInterviewPage() {
   });
 
   useEffect(() => {
+    clearHeldStreams();
+  }, []);
+
+  useEffect(() => {
+    if (needsGate) return;
     void reload().then(() => setFirstLoadDone(true));
-  }, [reload, interviewId]);
+  }, [reload, interviewId, needsGate]);
 
   // The problem's title and how many main questions it has, for the heading and "Question N of M".
   useEffect(() => {
@@ -81,23 +97,41 @@ export function PracticeInterviewPage() {
   }, [preparing, reload, chat]);
 
   const inProgress = chat?.status === 'in_progress';
-  useInterviewLeaveGuard(inProgress);
+  const uploading = recorder.phase === 'uploading';
+  const showUpload = interviewOnly && !!chat && !inProgress && recorder.phase !== 'idle';
+  useInterviewLeaveGuard(inProgress || uploading, { message: uploading ? LEAVE_UPLOADING_MESSAGE : LEAVE_INTERVIEW_MESSAGE });
+
+  // The interview ended (finished or time up): stop recording and upload. Never changes the interview.
+  const { finish } = recorder;
+  useEffect(() => {
+    if (interviewOnly && chat && !inProgress) void finish();
+  }, [interviewOnly, chat, inProgress, finish]);
 
   // When the practice interview ends in front of the instructor, go back to the review with it selected.
   useEffect(() => {
     if (inProgress) sawInProgress.current = true;
-    else if (chat && sawInProgress.current) navigate(interviewOnly ? importedReviewPath(interviewId) : reviewPath(submissionId, interviewId), { replace: true });
+    else if (chat && sawInProgress.current && !interviewOnly) navigate(interviewOnly ? importedReviewPath(interviewId) : reviewPath(submissionId, interviewId), { replace: true });
   }, [chat, inProgress, navigate, submissionId, interviewId, interviewOnly]);
 
   const back = () => navigate(interviewOnly ? importedReviewPath(interviewId) : reviewPath(submissionId, interviewId));
   const view = chat ? { ...chat, questionCount } : null;
   const progress = progressLabel(view);
 
+  if (needsGate) {
+    return (
+      <ProctoringInstructions
+        problemTitle="Practice interview"
+        onProceed={(webcam, screen) => setStreams({ webcam, screen })}
+        onCancel={back}
+      />
+    );
+  }
+
   return (
     <WorkspaceShell
       label="Practice interview"
       exit={
-        <Button size="sm" variant="secondary" onClick={back}>
+        <Button size="sm" variant="secondary" onClick={back} disabled={uploading}>
           Back to review
         </Button>
       }
@@ -116,7 +150,19 @@ export function PracticeInterviewPage() {
         </Alert>
       }
     >
-      {view && preparing ? (
+      {showUpload ? (
+        <div className={styles.scrollBody}>
+          <RecordingUploadScreen
+            phase={recorder.phase}
+            files={recorder.files}
+            outcome={recorder.outcome}
+            failure={recorder.failure}
+            onRetry={recorder.retry}
+            onDone={back}
+            doneLabel="Back to review"
+          />
+        </div>
+      ) : view && preparing ? (
         <div className={styles.scrollBody}>
           <Alert variant="info" title="Preparing the practice interview">
             <p className={styles.alertText}>The agent is running the student&apos;s code and reading it. The timer starts when the first question is ready.</p>

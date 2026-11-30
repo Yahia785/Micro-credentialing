@@ -322,7 +322,35 @@ export interface ImportedRecord {
 }
 
 /** GET /interviews/{id} for an admin. */
+/** The webcam and screen recording of an interview session, as stored on the interview. */
+export type RecordingStatus = 'started' | 'uploaded' | 'partial' | 'failed';
+
+export interface InterviewRecording {
+  status: RecordingStatus;
+  webcamKey?: string;
+  screenKey?: string;
+  webcamBytes?: number;
+  screenBytes?: number;
+  startedAt?: string;
+  endedAt?: string;
+  errorMessage?: string;
+  updatedAt?: string;
+}
+
+export interface InterviewRecordingUpdate {
+  status: RecordingStatus;
+  webcamKey?: string;
+  screenKey?: string;
+  webcamBytes?: number;
+  screenBytes?: number;
+  startedAt?: string;
+  endedAt?: string;
+  errorMessage?: string;
+}
+
 export interface AdminInterview {
+  /** Absent on interviews recorded before recording existed. null/absent: no recording was ever started. */
+  recording?: InterviewRecording | null;
   interviewId: string;
   /** Absent for an interview-only interview: it is tied to an import, not to a submission. */
   submissionId?: string;

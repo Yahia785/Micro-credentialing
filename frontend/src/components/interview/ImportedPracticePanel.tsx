@@ -3,6 +3,8 @@ import { useNavigate } from 'react-router';
 import { listImportedSubmissions, startImportedPractice } from '../../api/interviews';
 import type { ImportedRecord } from '../../types/interview';
 import { importedPracticePath } from '../../utils/interview';
+import { holdRecordingStreams, stopStreams } from '../../utils/recordingHandoff';
+import { ProctoringInstructions } from '../proctoring/ProctoringInstructions';
 import { Alert, Badge, Button, Spinner } from '../ui';
 import styles from './ImportedPracticePanel.module.css';
 
@@ -45,13 +47,19 @@ export function ImportedPracticePanel({ milestoneId }: ImportedPracticePanelProp
     void load();
   }, [load]);
 
-  const start = async (record: ImportedRecord) => {
+  // The permission page comes first: the practice interview (and its clock) is only created once camera, microphone and the entire screen are on.
+  const [gateRecord, setGateRecord] = useState<ImportedRecord | null>(null);
+
+  const start = async (record: ImportedRecord, streams: { webcam: MediaStream; screen: MediaStream }) => {
+    setGateRecord(null);
     setStartingId(record.importId);
     setStartError(null);
     try {
       const started = await startImportedPractice(record.importId, milestoneId);
+      holdRecordingStreams(streams);
       navigate(importedPracticePath(started.interviewId));
     } catch (failure) {
+      stopStreams(streams);
       setStartError(errorText(failure));
       setStartingId(null);
     }
@@ -59,6 +67,13 @@ export function ImportedPracticePanel({ milestoneId }: ImportedPracticePanelProp
 
   return (
     <section className={styles.panel} aria-label="Practice as an imported student">
+      {gateRecord && (
+        <ProctoringInstructions
+          problemTitle="Practice interview"
+          onProceed={(webcam, screen) => void start(gateRecord, { webcam, screen })}
+          onCancel={() => setGateRecord(null)}
+        />
+      )}
       <h4 className={styles.title}>Practice as an imported student</h4>
       {error && (
         <Alert variant="danger">
@@ -102,7 +117,7 @@ export function ImportedPracticePanel({ milestoneId }: ImportedPracticePanelProp
                         variant="secondary"
                         loading={startingId === record.importId}
                         disabled={startingId !== null}
-                        onClick={() => void start(record)}
+                        onClick={() => setGateRecord(record)}
                         aria-label={`Practice as ${record.githubUsername}`}
                       >
                         {startingId === record.importId ? 'Starting…' : 'Practice as this student'}

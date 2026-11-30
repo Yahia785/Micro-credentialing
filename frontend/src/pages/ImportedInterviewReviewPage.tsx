@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { getAdminInterview } from '../api/interviews';
 import { CodePanel } from '../components/interview/CodePanel';
+import { InterviewRecordingCard } from '../components/interview/InterviewRecordingCard';
 import { Alert, Badge, Button, Card, PageHeader, Spinner } from '../components/ui';
 import type { BadgeVariant } from '../components/ui';
 import type { A2Question, A2Result, A2Step, AdminInterview } from '../types/interview';
@@ -231,6 +232,8 @@ export function ImportedInterviewReviewPage() {
             </Card>
           ))}
           {!interview.a2 && <Alert variant="info">This interview has no per-function log.</Alert>}
+
+          <InterviewRecordingCard interviewId={interview.interviewId} recording={interview.recording} />
 
           <Card headingLevel={2} title="Conversation">
             <ul className={styles.turns}>

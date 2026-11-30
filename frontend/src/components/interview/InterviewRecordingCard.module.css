@@ -1,0 +1,25 @@
+.text {
+  margin: 0;
+}
+
+.meta {
+  margin: var(--space-2) 0;
+  color: var(--color-text-secondary);
+}
+
+.players {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+  gap: var(--space-4);
+  margin-top: var(--space-3);
+}
+
+.figure {
+  margin: 0;
+}
+
+.video {
+  width: 100%;
+  margin-top: var(--space-1);
+  background: var(--color-bg-subtle, transparent);
+}

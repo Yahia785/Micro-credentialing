@@ -4,6 +4,8 @@ import type {
   AnswerResult,
   ImportedRecord,
   ClientTiming,
+  InterviewRecording,
+  InterviewRecordingUpdate,
   InterviewReview,
   InterviewReviewInput,
   InterviewSummary,
@@ -124,4 +126,20 @@ export async function saveInterviewReview(interviewId: string, review: Interview
     body: review,
   });
   return data.review;
+}
+
+/** The owner of an interview: store the recording status (started, uploaded, partial, failed) on it. */
+export async function saveInterviewRecording(interviewId: string, update: InterviewRecordingUpdate) {
+  const data = await request<{ recording: InterviewRecording }>(`/interviews/${encodeURIComponent(interviewId)}/recording`, {
+    method: 'POST',
+    body: update,
+  });
+  return data.recording;
+}
+
+/** Admins only: playback links (valid for an hour) for the stored webcam and screen files. */
+export function getInterviewRecordingUrls(interviewId: string) {
+  return request<{ recording: InterviewRecording | null; urls: { webcam?: string; screen?: string } }>(
+    `/interviews/${encodeURIComponent(interviewId)}/recording-urls`,
+  );
 }
