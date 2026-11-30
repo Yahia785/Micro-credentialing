@@ -634,6 +634,11 @@ async function getInterview({ userId, interviewId, isAdmin, peek = false, sessio
   const stored = await interviews.getInterviewMeta(interviewId);
   if (!stored) throw new NotFoundError('Interview');
   if (stored.userId !== userId && !isAdmin) throw new ForbiddenError('You can only view your own interview');
+  // An interview of an archived assessment is not shown to the student.
+  if (!isAdmin && stored.milestoneId) {
+    const milestone = await getMilestone(stored.milestoneId);
+    if (milestone && milestone.archived === true) throw new NotFoundError('Interview');
+  }
 
   // The owner opening a running interview is "the first question is shown": that is when the clock starts, and it must be the page that
   // created the interview (its session key): a later open without it ends the interview. An instructor looking at it never starts or

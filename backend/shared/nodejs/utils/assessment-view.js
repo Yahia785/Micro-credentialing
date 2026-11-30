@@ -29,8 +29,16 @@ async function viewerFor(userId) {
  * A hidden problem (isHidden) is for admins and for the users on its previewUserIds list. Everyone else never sees it.
  * Problems that are not hidden are open to everyone.
  */
+const isArchived = (assessment) => !!assessment && assessment.archived === true;
+
+/** Admin lists leave archived assessments out unless the caller asked for them (?includeArchived=1). */
+const wantsArchived = (queryParams) => !!queryParams && queryParams.includeArchived === '1';
+
 function canSeeProblem(assessment, userId, viewer) {
-  if (!assessment || !assessment.isHidden) return true;
+  if (!assessment) return true;
+  // An archived assessment (old deployment) is never shown to students, not even to the users on a preview list.
+  if (assessment.archived === true) return !!viewer && viewer.ok === true && viewer.isAdmin === true;
+  if (!assessment.isHidden) return true;
   if (!viewer || !viewer.ok) return false;
   if (viewer.isAdmin) return true;
   return Array.isArray(assessment.previewUserIds) && !!userId && assessment.previewUserIds.includes(userId);
@@ -143,6 +151,8 @@ module.exports = {
   toStudentUser,
   viewerFor,
   canSeeProblem,
+  isArchived,
+  wantsArchived,
   toAdminAssessment,
   toStudentAssessment,
   forViewer,

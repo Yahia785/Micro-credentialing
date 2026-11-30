@@ -52,6 +52,7 @@ function toStudentInterview(meta, turns, { now = Date.now(), code = null } = {})
     currentQuestion: waiting ? last.text : null,
     // The submitted code is held for the instructor, so it is shown only while the interview is running (never after it ends).
     code: meta.status === 'in_progress' && typeof code === 'string' ? code : null,
+    ...(meta.codeVersion && { codeVersion: meta.codeVersion }),
     progress: {
       questionNumber: asked,
       questionCount: countMainQuestions(meta.configSnapshot),

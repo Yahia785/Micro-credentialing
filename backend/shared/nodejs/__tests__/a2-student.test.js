@@ -49,6 +49,11 @@ describe('who can see the assessment', () => {
     await expect(student.getState({ userId: U1, milestoneId: M })).resolves.toBeDefined();
   });
 
+  it('an archived assessment is a 404 even for a preview user', async () => {
+    getMilestone.mockResolvedValue({ ...MILESTONE, archived: true, isHidden: true, previewUserIds: [U1] });
+    await expect(student.getState({ userId: U1, milestoneId: M })).rejects.toMatchObject({ statusCode: 404 });
+  });
+
   it('refuses every action on a hidden assessment, not only the state', async () => {
     getMilestone.mockResolvedValue({ ...MILESTONE, isHidden: true, previewUserIds: [] });
     const calls = [
@@ -71,9 +76,23 @@ describe('the username lookup', () => {
   });
 
   it('found: gives the code and the importId', async () => {
-    await expect(student.lookup({ userId: U1, milestoneId: M, username: 'Someone', now: NOW })).resolves.toEqual({ found: true, importId: IMPORT_ID, code: CODE });
+    await expect(student.lookup({ userId: U1, milestoneId: M, username: 'Someone', now: NOW })).resolves.toEqual({ found: true, importId: IMPORT_ID, code: CODE, codeVersion: null });
     expect(importedStore.findByUsername).toHaveBeenCalledWith('Someone');
     expect(interviews.misses).toHaveLength(0);
+  });
+
+  it('found: says which version of the code it is (short commit hash and the commit date), from the import record only', async () => {
+    importedStore.findByUsername.mockResolvedValue({ importId: IMPORT_ID, status: 'ok', form: 'A', hasPlan: true, commitHash: 'a1b2c3d4e5f60718', commitDate: '2026-01-30T20:15:00Z' });
+    const out = await student.lookup({ userId: U1, milestoneId: M, username: 'Someone', now: NOW });
+    expect(out.codeVersion).toEqual({ hash: 'a1b2c3d', date: '2026-01-30T20:15:00Z' });
+  });
+
+  it('answers only found (that one record) or not found: no list of usernames, no other record fields', async () => {
+    const found = await student.lookup({ userId: U1, milestoneId: M, username: 'Someone', now: NOW });
+    expect(Object.keys(found).sort()).toEqual(['code', 'codeVersion', 'found', 'importId']);
+    importedStore.findByUsername.mockResolvedValue(null);
+    const missing = await student.lookup({ userId: U1, milestoneId: M, username: 'Nobody', now: NOW });
+    expect(Object.keys(missing).sort()).toEqual(['found', 'message']);
   });
 
   it('not found: the deadline message with the one config value, and the miss is kept for the admin list', async () => {
@@ -130,7 +149,18 @@ describe('one interview per student', () => {
     const meta = interviews.store.get(out.interviewId).meta;
     expect(meta).toMatchObject({ userId: U1, importId: IMPORT_ID, interviewOnly: true, isPractice: false, status: 'in_progress', deadline: null, promptVersion: 'host.a2' });
     expect(meta.sessionKeyHash).toBeTruthy();
+    expect(meta.codeVersion).toBeNull();
     expect(JSON.stringify(meta)).not.toContain(out.sessionKey);
+  });
+
+  it('keeps the version of the code on the interview and shows it in the student view', async () => {
+    linked();
+    importedStore.getRecord.mockResolvedValue({ ...okRecord(formAPlan()), commitHash: 'ffeeddccbbaa9988', commitDate: '2026-01-30T20:15:00Z' });
+    const out = await student.start({ userId: U1, milestoneId: M, now: NOW, invokePrepare });
+    const meta = interviews.store.get(out.interviewId).meta;
+    expect(meta.codeVersion).toEqual({ hash: 'ffeeddc', date: '2026-01-30T20:15:00Z' });
+    const { toStudentInterview } = require('../utils/interview-view');
+    expect(toStudentInterview(meta, [], { now: NOW, code: CODE }).codeVersion).toEqual({ hash: 'ffeeddc', date: '2026-01-30T20:15:00Z' });
   });
 
   it('a second start never creates another one', async () => {
@@ -208,6 +238,17 @@ describe('the admin list', () => {
     const row = rows.find((r) => r.interviewId === id);
     expect(row.user).toBe('Sam (s@example.com)');
     expect(row.issues).toEqual(['Abandoned: last answered splitString, followUp1', 'Recording failed: network', expect.stringContaining('system error')]);
+  });
+
+  it('leaves out rows of an archived assessment unless asked, and says which rows are archived', async () => {
+    importedStore.findByUsername.mockResolvedValue(null);
+    await student.lookup({ userId: 'student-9', milestoneId: M, username: 'Nobody', now: NOW });
+    expect((await student.listIssues()).rows).toHaveLength(1);
+    getMilestone.mockResolvedValue({ ...MILESTONE, archived: true });
+    expect((await student.listIssues()).rows).toHaveLength(0);
+    const all = await student.listIssues({ includeArchived: true });
+    expect(all.rows).toHaveLength(1);
+    expect(all.rows[0].archived).toBe(true);
   });
 
   it('flags a finished interview whose recording never arrived, but not one still running', async () => {

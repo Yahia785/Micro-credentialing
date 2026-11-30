@@ -342,7 +342,7 @@ async function saveRecording(interviewId, recording) {
 }
 
 /** A username a student typed that matched no usable submission: kept for the admin list. */
-async function saveLookupMiss({ userId, username, reason, now = Date.now() }) {
+async function saveLookupMiss({ userId, username, reason, milestoneId = null, now = Date.now() }) {
   const at = new Date(now).toISOString();
   const expiresAt = expiresAtFor(now);
   await dynamodb.send(new PutCommand({
@@ -351,6 +351,7 @@ async function saveLookupMiss({ userId, username, reason, now = Date.now() }) {
       interviewId: `a2nf_${userId}`,
       sk: `${LOOKUP_MISS_PREFIX}${at}#${crypto.randomBytes(3).toString('hex')}`,
       userId, username: String(username).slice(0, 100), reason, at,
+      ...(milestoneId && { milestoneId }),
       ...(expiresAt && { expiresAt }),
     },
   }));

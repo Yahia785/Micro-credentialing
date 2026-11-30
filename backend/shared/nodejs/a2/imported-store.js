@@ -103,7 +103,7 @@ async function findByUsername(username, { ddb = realClients().ddb } = {}) {
     Limit: 1,
   }));
   const item = (result.Items || [])[0];
-  return item ? { importId: item.importId, status: item.status, form: item.plan && item.plan.form ? item.plan.form : null, hasPlan: !!(item.plan && item.plan.form && !item.plan.noPlan) } : null;
+  return item ? { importId: item.importId, status: item.status, commitHash: item.commitHash || null, commitDate: item.commitDate || null, form: item.plan && item.plan.form ? item.plan.form : null, hasPlan: !!(item.plan && item.plan.form && !item.plan.noPlan) } : null;
 }
 
 /** The importId this user linked (ClaimedByIndex), or null. */

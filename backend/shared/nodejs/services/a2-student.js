@@ -17,7 +17,7 @@ const importedStore = require('../a2/imported-store');
 const a2 = require('./a2-interview');
 const interviewService = require('./interview-service');
 const config = require('./a2-student-config');
-const { viewerFor, canSeeProblem } = require('../utils/assessment-view');
+const { viewerFor, canSeeProblem, isArchived } = require('../utils/assessment-view');
 const log = require('../utils/logger');
 const { AppError, ValidationError, NotFoundError } = require('../utils/errors');
 
@@ -69,16 +69,16 @@ async function lookup({ userId, milestoneId, username, now = Date.now() }) {
 
   const record = await importedStore.findByUsername(username);
   if (!record || !record.hasPlan) {
-    await interviews.saveLookupMiss({ userId, username: importedStore.normalizeUsername(username), reason: record ? 'no_interview_plan' : 'not_found', now });
+    await interviews.saveLookupMiss({ userId, username: importedStore.normalizeUsername(username), reason: record ? 'no_interview_plan' : 'not_found', milestoneId, now });
     log.info('Student lookup found nothing', { userId, reason: record ? 'no_interview_plan' : 'not_found' });
     return { found: false, message: config.notFoundMessage() };
   }
   const files = await importedStore.getCode(record.importId);
   if (files.code === null) {
-    await interviews.saveLookupMiss({ userId, username: importedStore.normalizeUsername(username), reason: 'no_code', now });
+    await interviews.saveLookupMiss({ userId, username: importedStore.normalizeUsername(username), reason: 'no_code', milestoneId, now });
     return { found: false, message: config.notFoundMessage() };
   }
-  return { found: true, importId: record.importId, code: files.code };
+  return { found: true, importId: record.importId, code: files.code, codeVersion: a2.codeVersionOf(record) };
 }
 
 async function claim({ userId, milestoneId, importId, now = Date.now() }) {
@@ -142,8 +142,9 @@ const STEP_ERROR = 'The checker could not decide (system error)';
 /**
  * Admin: what needs a look. One row per not-found username, and one row per student interview with its problems:
  * abandoned, recording missing / failed / partial, steps where the checker had a system error.
+ * Rows of an archived assessment are left out unless includeArchived is set; each row says whether its assessment is archived.
  */
-async function listIssues() {
+async function listIssues({ includeArchived = false } = {}) {
   const items = await interviews.scanMetaAndMisses();
   const userIds = new Set();
   const rows = [];
@@ -151,7 +152,7 @@ async function listIssues() {
   for (const item of items) {
     if (item.sk !== 'META') {
       userIds.add(item.userId);
-      rows.push({ kind: 'not_found', userId: item.userId, at: item.at, interviewId: null, username: item.username, issues: [item.reason === 'no_interview_plan' ? 'Username found, but it has no interview plan' : item.reason === 'no_code' ? 'Username found, but its code is missing' : 'Username not found'] });
+      rows.push({ kind: 'not_found', milestoneId: item.milestoneId || null, userId: item.userId, at: item.at, interviewId: null, username: item.username, issues: [item.reason === 'no_interview_plan' ? 'Username found, but it has no interview plan' : item.reason === 'no_code' ? 'Username found, but its code is missing' : 'Username not found'] });
       continue;
     }
     if (!a2.isInterviewOnly(item) || item.isPractice === true) continue;
@@ -170,7 +171,7 @@ async function listIssues() {
     if (errorSteps.length) issues.push(`${STEP_ERROR}: ${errorSteps.join('; ')}`);
     if (!issues.length) continue;
     userIds.add(item.userId);
-    rows.push({ kind: 'interview', userId: item.userId, at: item.abandonedAt || item.endedAt || item.startedAt, interviewId: item.interviewId, username: null, issues });
+    rows.push({ kind: 'interview', milestoneId: item.milestoneId || null, userId: item.userId, at: item.abandonedAt || item.endedAt || item.startedAt, interviewId: item.interviewId, username: null, issues });
   }
 
   const users = {};
@@ -182,7 +183,20 @@ async function listIssues() {
       users[id] = id;
     }
   }));
-  return { rows: rows.map((row) => ({ ...row, user: users[row.userId] || row.userId })).sort((a, b) => String(b.at).localeCompare(String(a.at))) };
+  const archived = new Set();
+  await Promise.all([...new Set(rows.map((row) => row.milestoneId).filter(Boolean))].map(async (id) => {
+    try {
+      if (isArchived(await getMilestone(id))) archived.add(id);
+    } catch {
+      // an assessment that cannot be read is not treated as archived
+    }
+  }));
+  return {
+    rows: rows
+      .map(({ milestoneId, ...row }) => ({ ...row, archived: archived.has(milestoneId), user: users[row.userId] || row.userId }))
+      .filter((row) => includeArchived || !row.archived)
+      .sort((a, b) => String(b.at).localeCompare(String(a.at))),
+  };
 }
 
 module.exports = { getState, lookup, claim, start, sweep, listIssues, interviewIdForStudent, flagAfter };

@@ -3,7 +3,7 @@ const { withHandler } = require('/opt/nodejs/middleware/handler');
 const { successResponse } = require('/opt/nodejs/utils/responses');
 const { errorResponse } = require('/opt/nodejs/utils/errors');
 const log = require('/opt/nodejs/utils/logger');
-const { viewerFor, canSeeProblem, forViewer } = require('/opt/nodejs/utils/assessment-view');
+const { viewerFor, canSeeProblem, forViewer, isArchived, wantsArchived } = require('/opt/nodejs/utils/assessment-view');
 
 /**
  * Lambda Handler: Get Milestone(s)
@@ -42,6 +42,8 @@ exports.handler = withHandler(async (ctx) => {
     // Hidden items (dev/test problems) are for admins and for the users on the problem's preview list.
     const visibleMilestones = milestones
       .filter(m => canSeeProblem(m, ctx.userId, viewer))
+      // Admins see archived assessments only when they ask (?includeArchived=1); students never do.
+      .filter(m => !isArchived(m) || (isAdmin && wantsArchived(ctx.queryParams)))
       .map(m => (isAdmin && m.isHidden ? { ...m, isHidden: true } : m));
 
     log.info('Milestones found', { count: visibleMilestones.length, hiddenCount: milestones.filter(m => m.isHidden).length, isAdmin });

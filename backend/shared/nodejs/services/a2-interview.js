@@ -42,6 +42,12 @@ function assertInterviewOnlyAssessment(milestone) {
 }
 
 /** The META item, the first host turn and the API result of a new interview-only interview. The prepare step fills in the rest. */
+/** Which version of the code the interview is about: the commit used by the import (short hash, ISO date), or null when the record has none. */
+function codeVersionOf(record) {
+  if (!record || !record.commitHash || !record.commitDate) return null;
+  return { hash: String(record.commitHash).slice(0, 7), date: record.commitDate };
+}
+
 function newImportedInterview({ interviewId, record, milestone, userId, isPractice, now, runLimits }) {
   const assessmentConfig = assertInterviewOnlyAssessment(milestone);
   const plan = planConfig.stripPlan(planConfig.planOf(record));
@@ -53,6 +59,7 @@ function newImportedInterview({ interviewId, record, milestone, userId, isPracti
     interviewId,
     // tied to the import, not to a submission: there is no submissionId, and the GitHub username is never stored
     importId: record.importId,
+    codeVersion: codeVersionOf(record),
     form: plan.form || null,
     interviewOnly: true,
     source: config.source,
@@ -286,4 +293,4 @@ function abandonFields(meta, now) {
   return { abandoned: true, abandonedAt: new Date(now).toISOString(), lastAnsweredStep: lastAnsweredStep(meta.a2Log) };
 }
 
-module.exports = { lastAnsweredStep, abandonFields, isInterviewOnly, assertInterviewOnlyAssessment, newImportedInterview, answerStep, applyRuntime, mismatchCount, labelOf, routeCase, positionAt, CASE_MEANING, RESULT };
+module.exports = { codeVersionOf, lastAnsweredStep, abandonFields, isInterviewOnly, assertInterviewOnlyAssessment, newImportedInterview, answerStep, applyRuntime, mismatchCount, labelOf, routeCase, positionAt, CASE_MEANING, RESULT };

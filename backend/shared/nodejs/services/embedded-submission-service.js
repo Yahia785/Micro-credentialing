@@ -52,7 +52,7 @@ async function processEmbeddedSubmission({ userId, assessmentId, body, gradingMo
   }
 
   const assessment = await getEmbeddedAssessment(assessmentId);
-  if (!assessment) {
+  if (!assessment || (assessment.archived === true && user.role !== 'admin')) {
     throw new NotFoundError('Embedded assessment');
   }
 

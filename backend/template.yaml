@@ -1952,6 +1952,26 @@ Resources:
             TableName: !Ref InterviewsTable
 
   # ------------------------------------------
+  # LAMBDA: Cognito pre sign-up trigger (only @vt.edu emails; confirmed and verified without an email).
+  # The user pool is not defined in this template, so the trigger is attached to it by hand (see the Outputs).
+  # ------------------------------------------
+  PreSignUpFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: functions/auth/pre-signup/
+      Handler: index.handler
+      Description: Cognito pre sign-up trigger - accepts only @vt.edu emails and auto-confirms them
+      Timeout: 5
+
+  PreSignUpInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref PreSignUpFunction
+      Principal: cognito-idp.amazonaws.com
+      SourceArn: !Sub "arn:aws:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/${CognitoUserPoolId}"
+
+  # ------------------------------------------
   # LAMBDA: Save the recording status of an interview (owner)
   # ------------------------------------------
   SaveInterviewRecordingFunction:
@@ -2370,6 +2390,10 @@ Resources:
 # OUTPUTS
 # ==========================================
 Outputs:
+  PreSignUpFunctionArn:
+    Description: "Attach this to the user pool as its Pre sign-up trigger (Cognito > User pool > Extensions)"
+    Value: !GetAtt PreSignUpFunction.Arn
+
   Environment:
     Description: "Deployment environment"
     Value: !Ref Environment
