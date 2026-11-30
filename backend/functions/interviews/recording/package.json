@@ -1,0 +1,7 @@
+{
+  "name": "interview-recording-function",
+  "version": "1.0.0",
+  "description": "Interview endpoint (recording status)",
+  "main": "index.js",
+  "dependencies": {}
+}

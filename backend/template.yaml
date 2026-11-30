@@ -1796,6 +1796,74 @@ Resources:
                 - "arn:aws:s3:::micro-credentialing-recordings/a2-pilot/*"
 
   # ------------------------------------------
+  # LAMBDA: Save the recording status of an interview (owner)
+  # ------------------------------------------
+  SaveInterviewRecordingFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: functions/interviews/recording/
+      Handler: index.handler
+      Description: Stores the webcam and screen recording status (started, uploaded, partial, failed) on the caller's own interview
+      Events:
+        SaveRecording:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MicroCredentialingAPI
+            Path: /interviews/{interviewId}/recording
+            Method: POST
+            Auth:
+              Authorizer: CognitoAuthorizer
+        OptionsInterviewRecording:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MicroCredentialingAPI
+            Path: /interviews/{interviewId}/recording
+            Method: OPTIONS
+            Auth:
+              Authorizer: NONE
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref InterviewsTable
+
+  # ------------------------------------------
+  # LAMBDA: Playback URLs of an interview recording (admin)
+  # ------------------------------------------
+  GetInterviewRecordingUrlsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: functions/interviews/recording-urls/
+      Handler: index.handler
+      Description: Presigned playback URLs for the recording of an interview (admin only)
+      Events:
+        GetRecordingUrls:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MicroCredentialingAPI
+            Path: /interviews/{interviewId}/recording-urls
+            Method: GET
+            Auth:
+              Authorizer: CognitoAuthorizer
+        OptionsInterviewRecordingUrls:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MicroCredentialingAPI
+            Path: /interviews/{interviewId}/recording-urls
+            Method: OPTIONS
+            Auth:
+              Authorizer: NONE
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref InterviewsTable
+        - DynamoDBReadPolicy:
+            TableName: Users
+        - Statement:
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource:
+                - "arn:aws:s3:::micro-credentialing-recordings/recordings/*"
+
+  # ------------------------------------------
   # LAMBDA: List the interviews of one submission (admin)
   # ------------------------------------------
   ListSubmissionInterviewsFunction:

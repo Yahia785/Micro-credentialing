@@ -24,8 +24,13 @@ describe('permissions in template.yaml', () => {
   const READS_CODE = ['PrepareInterviewFunction', 'SubmitInterviewAnswerFunction', 'GetInterviewFunction'];
 
   it('gives s3:GetObject on a2-pilot/* only, to the three functions that read the code, and no other interview function any S3 access', () => {
-    const withS3 = interviewFunctions.filter((fn) => s3Statements(fn).length > 0).sort();
+    // The recording playback function (admin) reads the session recordings under recordings/* only: checked separately below.
+    const withS3 = interviewFunctions.filter((fn) => fn !== 'GetInterviewRecordingUrlsFunction' && s3Statements(fn).length > 0).sort();
     expect(withS3).toEqual([...READS_CODE].sort());
+    const playback = s3Statements('GetInterviewRecordingUrlsFunction');
+    expect(playback).toHaveLength(1);
+    expect(playback[0].Action).toEqual(['s3:GetObject']);
+    expect(playback[0].Resource).toEqual(['arn:aws:s3:::micro-credentialing-recordings/recordings/*']);
     READS_CODE.forEach((fn) => {
       const statements = s3Statements(fn);
       expect(statements).toHaveLength(1);

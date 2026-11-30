@@ -243,6 +243,8 @@ function toAdminInterview(meta, turns, { code = null, now = Date.now() } = {}) {
     // The student left the page (or confirmed leaving): the interview ended there, with the answers given until then
     abandoned: meta.status === 'abandoned' ? { at: meta.endedAt || null, reason: meta.endReason || null } : null,
     review,
+    // the webcam and screen recording of the session: { status, webcamKey, screenKey, ... } or null when none was ever started
+    recording: meta.recording || null,
     isPractice: meta.isPractice === true,
     promptVersion: meta.promptVersion || null,
     modelId: meta.modelId || null,

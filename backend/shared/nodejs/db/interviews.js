@@ -314,7 +314,26 @@ async function saveInterviewReview(interviewId, review) {
   return review;
 }
 
+/** Replace the recording info stored on the interview (webcam and screen files of the whole session). */
+async function saveRecording(interviewId, recording) {
+  try {
+    await dynamodb.send(new UpdateCommand({
+      TableName: table(),
+      Key: { interviewId, sk: META_SK },
+      UpdateExpression: 'SET #recording = :recording',
+      ConditionExpression: 'attribute_exists(interviewId)',
+      ExpressionAttributeNames: { '#recording': 'recording' },
+      ExpressionAttributeValues: { ':recording': recording },
+    }));
+  } catch (error) {
+    if (isConditionFailure(error)) throw new AppError('Interview not found', 404);
+    throw error;
+  }
+  return recording;
+}
+
 module.exports = {
+  saveRecording,
   saveInterviewReview,
   startInterviewClock,
   finishPrepare,
