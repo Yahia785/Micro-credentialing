@@ -35,19 +35,23 @@ const BEFORE_YOU_BEGIN = {
   items: [
     'In this session, an AI agent will ask you a few questions about code you already submitted. You type your answers. The session lasts up to 20 minutes.',
     'Your screen and webcam are recorded for the whole session. The recording is used only to check academic integrity and is deleted after review.',
-    'To start, we need your permission to record your screen and webcam. Your browser will ask for this when you click Start.',
+    'To continue, we need your permission to record your screen and webcam, with sound. Your browser will ask for this when you click Continue. Nothing is recorded until you press Start interview.',
     'This activity is optional. If you do not want to take part, you can close this page.',
   ],
 };
 
-type Phase = 'loading' | 'error' | 'closed' | 'completed' | 'username' | 'confirm' | 'gate' | 'starting' | 'preparing' | 'active';
+type Phase = 'loading' | 'error' | 'closed' | 'completed' | 'gate' | 'username' | 'ready' | 'preparing' | 'active';
 
 const errorText = (error: unknown) => (error instanceof Error && error.message ? error.message : 'Something went wrong. Please try again.');
 
 /**
- * The student's side of the interview-only assessment: link the submission to the account (type the GitHub username, confirm the code),
- * the permission page, then the one interview, recorded, and the upload. There is no resuming: coming back to an unfinished interview
- * submits it as it is, and a finished one is never started again.
+ * The student's side of Assignment 02, in one fixed order with no way back:
+ *   1. the instructions and the permission page (screen, webcam and microphone are allowed; nothing is recorded yet)
+ *   2. the GitHub username
+ *   3. their code, with the date it was submitted. From here on the attempt has started: the interview already exists on the server, so
+ *      closing the tab or leaving ends it as abandoned and it cannot be taken again.
+ *   4. the Start interview button: the recording and the interview timer start at that moment.
+ * There is no resuming: coming back to an unfinished interview submits it as it is, and a finished one is never started again.
  */
 export function CodeInterviewPage() {
   const { milestoneId = '' } = useParams();
@@ -58,16 +62,21 @@ export function CodeInterviewPage() {
   const [lookingUp, setLookingUp] = useState(false);
   const [notFound, setNotFound] = useState<string | null>(null);
   const [found, setFound] = useState<{ importId: string; code: string; codeVersion: CodeVersion | null } | null>(null);
-  const [claiming, setClaiming] = useState(false);
   const [streams, setStreams] = useState<RecordingStreams | null>(null);
-  const [interviewId, setInterviewId] = useState('');
+  // Set when Start interview is pressed: the recorder starts with it, not before.
+  const [recordingId, setRecordingId] = useState('');
   const [timeLimit, setTimeLimit] = useState<number | null>(null);
   const idRef = useRef('');
   // The session key lives in memory only: a reload loses it, which is the point (an interview is not resumed).
   const keyRef = useRef<string | undefined>(undefined);
   const loadedRef = useRef(false);
+  const startedRecordingRef = useRef(false);
 
-  const recorder = useInterviewRecorder(interviewId, streams);
+  const streamsRef = useRef<RecordingStreams | null>(null);
+  streamsRef.current = streams;
+  const startedRef = useRef(false);
+
+  const recorder = useInterviewRecorder(recordingId, streams);
   const { finish } = recorder;
 
   const { chat, loading, loadError, sending, sendError, reload, sendAnswer } = useInterviewController({
@@ -83,7 +92,8 @@ export function CodeInterviewPage() {
       .then((state) => {
         setTimeLimit(state.timeLimitMinutes);
         if (state.interview) setPhase(state.justAbandoned ? 'closed' : 'completed');
-        else setPhase(state.claimed ? 'gate' : 'username');
+        // A record linked with no interview means the code was already shown: that attempt is over.
+        else setPhase(state.claimed ? 'closed' : 'gate');
       })
       .catch((error: unknown) => {
         setMessage(error instanceof InterviewApiError && error.status === 404 ? 'This assessment is not available.' : errorText(error));
@@ -98,31 +108,30 @@ export function CodeInterviewPage() {
     setNotFound(null);
     try {
       const result = await lookupA2Username(milestoneId, username);
-      if (result.found) {
-        setFound({ importId: result.importId, code: result.code, codeVersion: result.codeVersion });
-        setPhase('confirm');
-      } else {
+      if (!result.found) {
         setNotFound(result.message);
+        return;
       }
+      // Seeing the code starts the attempt: the record is linked and the interview is created (the questions are prepared while they read).
+      await claimA2Record(milestoneId, result.importId);
+      const started = await startA2Interview(milestoneId);
+      idRef.current = started.interviewId;
+      keyRef.current = started.sessionKey;
+      startedRef.current = true;
+      setTimeLimit(started.timeLimitMinutes);
+      setFound({ importId: result.importId, code: result.code, codeVersion: result.codeVersion });
+      setPhase('ready');
     } catch (error) {
-      if (error instanceof InterviewApiError && error.status === 409) setPhase('gate');
-      else setNotFound(errorText(error));
+      if (error instanceof InterviewApiError && error.status === 409) {
+        setPhase(startedRef.current ? 'ready' : 'closed');
+      } else if (startedRef.current) {
+        setMessage(errorText(error));
+        setPhase('error');
+      } else {
+        setNotFound(errorText(error));
+      }
     } finally {
       setLookingUp(false);
-    }
-  };
-
-  const confirmCode = async () => {
-    if (!found) return;
-    setClaiming(true);
-    try {
-      await claimA2Record(milestoneId, found.importId);
-      setPhase('gate');
-    } catch (error) {
-      if (error instanceof InterviewApiError && error.status === 409) setPhase('gate');
-      else setNotFound(errorText(error));
-    } finally {
-      setClaiming(false);
     }
   };
 
@@ -136,26 +145,16 @@ export function CodeInterviewPage() {
     }
   }, [reload]);
 
-  const begin = async (granted: RecordingStreams) => {
-    setStreams(granted);
-    setPhase('starting');
-    try {
-      const started = await startA2Interview(milestoneId);
-      idRef.current = started.interviewId;
-      keyRef.current = started.sessionKey;
-      setTimeLimit(started.timeLimitMinutes);
-      setInterviewId(started.interviewId);
-      setPhase('preparing');
-    } catch (error) {
-      stopStreams(granted);
-      setStreams(null);
-      if (error instanceof InterviewApiError && error.status === 409) {
-        setPhase('completed');
-        return;
-      }
-      setMessage(errorText(error));
-      setPhase('error');
-    }
+  // The permission page is done: the streams are kept (not recorded) until Start interview.
+  const granted = (webcam: MediaStream, screen: MediaStream) => {
+    setStreams({ webcam, screen });
+    setPhase('username');
+  };
+
+  // Start interview: the recording starts now, and the interview opens (its clock starts) as soon as the questions are ready.
+  const startNow = () => {
+    setRecordingId(idRef.current);
+    setPhase('preparing');
   };
 
   // Wait until the questions are ready (the server runs the code in the background), at most 90 seconds, then open the interview. Opening starts its clock.
@@ -188,13 +187,17 @@ export function CodeInterviewPage() {
     };
   }, [phase, openInterview]);
 
+  // Streams that were never used are released when the page goes away.
+  useEffect(() => () => { if (streamsRef.current && !startedRecordingRef.current) stopStreams(streamsRef.current); }, []);
+
   const inProgress = phase === 'active' && chat?.status === 'in_progress';
   const ended = phase === 'active' && !!chat && chat.status !== 'in_progress';
   const uploading = recorder.phase === 'uploading';
   const showUpload = ended && recorder.phase !== 'idle';
+  startedRecordingRef.current = recordingId !== '';
 
   // Leaving while the interview runs ends it for good (it is submitted as it is); while the upload runs only the browser's own warning matters.
-  useInterviewLeaveGuard(inProgress || phase === 'preparing' || uploading, {
+  useInterviewLeaveGuard(inProgress || phase === 'ready' || phase === 'preparing' || uploading, {
     message: uploading ? LEAVE_UPLOADING_MESSAGE : LEAVE_FINAL_MESSAGE,
     onConfirm: uploading ? undefined : () => abandonInterview(idRef.current),
   });
@@ -208,15 +211,15 @@ export function CodeInterviewPage() {
   const progress = progressLabel(chat);
 
   if (phase === 'gate') {
-    return <ProctoringInstructions problemTitle="Code Interview" intro={BEFORE_YOU_BEGIN} startLabel="Start interview" onProceed={(webcam, screen) => void begin({ webcam, screen })} onCancel={leave} />;
+    return <ProctoringInstructions problemTitle="Assignment 02" intro={BEFORE_YOU_BEGIN} startLabel="Continue" onProceed={granted} onCancel={leave} />;
   }
 
-  if (phase === 'starting' || phase === 'preparing' || phase === 'active') {
+  if (phase === 'preparing' || phase === 'active') {
     return (
       <WorkspaceShell
         label="Code interview"
         exit={undefined}
-        title="Code interview"
+        title="Assignment 02"
         badges={progress ? <Badge variant="info">{progress}</Badge> : undefined}
         status={inProgress ? <InterviewTimer chat={chat} frozen={sending} /> : undefined}
       >
@@ -259,7 +262,7 @@ export function CodeInterviewPage() {
 
   return (
     <div className={styles.page}>
-      <PageHeader title="Code Interview" subtitle="An interview about code you already submitted" />
+      <PageHeader title="Assignment 02" subtitle="Code interview" />
       {phase === 'loading' && (
         <p className={styles.muted} role="status">
           <Spinner size="sm" decorative /> Loading…
@@ -294,31 +297,21 @@ export function CodeInterviewPage() {
             {notFound && <Alert variant="warning">{notFound}</Alert>}
             <div>
               <Button type="submit" loading={lookingUp} disabled={lookingUp || !username.trim()}>
-                {lookingUp ? 'Looking…' : 'Find my submission'}
+                {lookingUp ? 'Opening your code…' : 'Find my submission'}
               </Button>
             </div>
           </form>
         </Card>
       )}
-      {phase === 'confirm' && found && (
-        <Card headingLevel={2} title="Is this your code?">
+      {phase === 'ready' && found && (
+        <Card headingLevel={2} title="Your code">
+          <p className={styles.text}>
+            This is the code you submitted. When you press Start interview, the recording and the {timeLimit ?? 20}-minute timer start. You cannot go back: leaving this page now ends your
+            interview, and it cannot be taken again.
+          </p>
           <CodePanel title="functions.cpp" code={found.code} note={codeVersionLabel(found.codeVersion)} collapsible={false} />
-          {notFound && <Alert variant="danger">{notFound}</Alert>}
           <div className={styles.actions}>
-            <Button onClick={() => void confirmCode()} loading={claiming} disabled={claiming}>
-              Yes, this is my code
-            </Button>
-            <Button
-              variant="secondary"
-              disabled={claiming}
-              onClick={() => {
-                setFound(null);
-                setNotFound(null);
-                setPhase('username');
-              }}
-            >
-              No, go back
-            </Button>
+            <Button onClick={startNow}>Start interview</Button>
           </div>
         </Card>
       )}

@@ -125,6 +125,9 @@ export function AssessmentCard({
                   <Button size="sm" variant="secondary" onClick={() => navigate('/admin/code-interview-issues')}>
                     What needs a look
                   </Button>
+                  <Button size="sm" variant="secondary" onClick={() => navigate('/admin/code-interviews')}>
+                    All interviews
+                  </Button>
                 </>
               ) : (
                 <Button size="sm" variant="primary" onClick={() => navigate(`/code-interview/${encodeURIComponent(assessment.milestoneId)}`)}>

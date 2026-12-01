@@ -6,7 +6,8 @@ import { InterviewRecordingCard } from '../components/interview/InterviewRecordi
 import { Alert, Badge, Button, Card, PageHeader, Spinner } from '../components/ui';
 import type { BadgeVariant } from '../components/ui';
 import type { A2Question, A2Result, A2Step, AdminInterview } from '../types/interview';
-import { STATUS_LABELS, STATUS_VARIANTS, formatDateTime } from '../utils/interview';
+import { STATUS_LABELS, STATUS_VARIANTS, answerTimings, formatDateTime, formatTaken } from '../utils/interview';
+import type { AnswerTiming } from '../utils/interview';
 import styles from './ImportedInterviewReviewPage.module.css';
 
 /** What each case means, in words (the server sends the same text as caseMeaning). */
@@ -17,19 +18,18 @@ const CASE_MEANING: Record<number, string> = {
   4: 'wrong idea, buggy code',
 };
 
-const RESULT_VARIANT: Record<A2Result, BadgeVariant> = { right: 'success', partly: 'warning', wrong: 'danger', unclear: 'neutral' };
+const RESULT_VARIANT: Record<A2Result, BadgeVariant> = { right: 'success', partly: 'warning', wrong: 'danger', unclear: 'neutral', "don't know": 'neutral' };
 
 const STEP_NAMES: Record<string, string> = {
   logic: 'Main question (logic)',
   compileError: 'Compile error',
   compileErrorOutside: 'Compile error',
-  predict: 'Predict their code',
-  tracing: 'Trace their code',
-  whatIf: 'What-if on their code',
+  whatIf: 'What-if output on their code',
+  whatIfState: 'What-if state on their code',
+  predictBuggy: 'Predict on their buggy code',
   debug: 'Why does it give that?',
   change: 'Which line would you change?',
   smallLogic: 'Smaller logic question',
-  smallStep: 'Smaller code step',
 };
 
 const KIND_TEXT: Record<A2Step['kind'], string> = { logic: 'logic answer', code: 'code answer', compile: 'compile answer' };
@@ -64,6 +64,7 @@ function ResultCell({ step }: { step: A2Step }) {
     <>
       <Badge variant={RESULT_VARIANT[step.result]}>{step.result}</Badge>{' '}
       <span className={styles.muted}>{step.method === 'model' ? 'judged by the model' : 'compared'}</span>
+      {step.label && <div className={styles.muted}>{step.label}</div>}
       {step.quote && <div className={styles.quote}>“{step.quote}”</div>}
       {step.note && <div className={styles.muted}>{step.note}</div>}
     </>
@@ -71,7 +72,7 @@ function ResultCell({ step }: { step: A2Step }) {
 }
 
 /** The path of one function: every question that was asked, in order. */
-function PathTable({ question }: { question: A2Question }) {
+function PathTable({ question, timings }: { question: A2Question; timings: Map<string, AnswerTiming> }) {
   return (
     <table className={styles.table}>
       <caption className={styles.caption}>Path of {question.function}</caption>
@@ -85,17 +86,14 @@ function PathTable({ question }: { question: A2Question }) {
         </tr>
       </thead>
       <tbody>
-        {question.path.map((step, index) => (
+        {question.path.map((step, index) => {
+          const timing = timings.get(`${question.index}:${index}`);
+          const taken = timing ? formatTaken(timing.ms) : null;
+          return (
           <tr key={index}>
             <th scope="row">
               {stepTitle(step, question)}
               {step.text && <div className={styles.asked}>{step.skipped ? '' : step.text}</div>}
-              {step.variable && (
-                <div className={styles.muted}>
-                  Asked about {step.variable} ({step.expression}) at stop {step.stop}
-                  {step.writtenByAgent ? ', variable and stop picked by the agent (question from the breakpoint template)' : ''}
-                </div>
-              )}
             </th>
             <td>{KIND_TEXT[step.kind]}</td>
             <td>
@@ -107,12 +105,27 @@ function PathTable({ question }: { question: A2Question }) {
                 </div>
               )}
             </td>
-            <td>{text(step.studentAnswer)}</td>
+            <td>
+              {text(step.studentAnswer)}
+              {step.studentAnswer !== null && step.studentAnswer !== undefined && (
+                <div className={styles.muted}>
+                  {timing && timing.answeredAt ? (
+                    <>
+                      {formatDateTime(timing.answeredAt)}
+                      {taken ? ` · ${taken} after the question was shown` : ' · the time since the question was shown was not stored'}
+                    </>
+                  ) : (
+                    'The time of this answer was not stored.'
+                  )}
+                </div>
+              )}
+            </td>
             <td>
               <ResultCell step={step} />
             </td>
           </tr>
-        ))}
+          );
+        })}
       </tbody>
     </table>
   );
@@ -172,12 +185,13 @@ export function ImportedInterviewReviewPage() {
   }, [interviewId]);
 
   const questions = interview?.a2?.questions ?? [];
+  const timings = answerTimings(questions, interview?.turns ?? [], interview?.startedAt);
 
   return (
     <div className={styles.page}>
       <PageHeader
         title="Interview review"
-        subtitle="Interview-only assessment"
+        subtitle="Assignment 02"
         actions={
           <Button variant="secondary" onClick={() => navigate('/assessments')}>
             Back to assessments
@@ -207,10 +221,6 @@ export function ImportedInterviewReviewPage() {
                 </dd>
               </div>
               <div>
-                <dt>Rotation</dt>
-                <dd>{text(interview.a2?.form ?? interview.form)}</dd>
-              </div>
-              <div>
                 <dt>Started</dt>
                 <dd>{formatDateTime(interview.startedAt)}</dd>
               </div>
@@ -235,7 +245,7 @@ export function ImportedInterviewReviewPage() {
           {questions.map((question) => (
             <Card key={question.index} headingLevel={2} title={`${question.function}: ${caseTitle(question)}`}>
               {question.caseNote && <p className={styles.muted}>{question.caseNote}</p>}
-              {question.path.length > 0 ? <PathTable question={question} /> : <p className={styles.muted}>Not reached.</p>}
+              {question.path.length > 0 ? <PathTable question={question} timings={timings} /> : <p className={styles.muted}>Not reached.</p>}
               <p className={styles.label}>
                 Final label: <strong>{question.label ?? 'not finished'}</strong>
               </p>

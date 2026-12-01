@@ -98,7 +98,6 @@ export function ImportedPracticePanel({ milestoneId }: ImportedPracticePanelProp
               <tr>
                 <th scope="col">Username</th>
                 <th scope="col">Status</th>
-                <th scope="col">Form</th>
                 <th scope="col">
                   <span className={styles.visuallyHidden}>Action</span>
                 </th>
@@ -109,7 +108,6 @@ export function ImportedPracticePanel({ milestoneId }: ImportedPracticePanelProp
                 <tr key={record.importId}>
                   <td>{record.githubUsername}</td>
                   <td>{STATUS_TEXT[record.status] ?? record.status}</td>
-                  <td>{record.form ?? '–'}</td>
                   <td className={styles.action}>
                     {record.hasPlan ? (
                       <Button

@@ -258,8 +258,8 @@ export interface AdminRawTurn {
   createdAt: string;
 }
 
-/** Interview-only (A2 pilot): the result of one answer. "partly" only for the case 2 questions. */
-export type A2Result = 'right' | 'partly' | 'wrong' | 'unclear';
+/** Interview-only (A2 pilot): the result of one answer. "partly" only for the case 2 questions. "don't know": the student said they do not know. */
+export type A2Result = 'right' | 'partly' | 'wrong' | 'unclear' | "don't know";
 
 /** Interview-only: one question of a function's path, with the student's answer and how it was checked. */
 export interface A2Step {
@@ -280,11 +280,10 @@ export interface A2Step {
   method?: 'compare' | 'model';
   modelUsed?: boolean;
   note?: string;
-  /** A smaller code step: the variable and the stop the agent asked about. */
-  variable?: string;
+  /** What-if state: the expression the question asked about. */
   expression?: string;
-  stop?: number;
-  writtenByAgent?: boolean;
+  /** "explained, no value": the answer explains but the reader found no final value. */
+  label?: string;
   /** Why this follow-up was not asked. */
   skipped?: string;
   /** The run at the start differed from the plan's answer, or could not be made. */
@@ -318,7 +317,6 @@ export interface ImportedRecord {
   importId: string;
   githubUsername: string;
   status: string;
-  form: 'A' | 'B' | null;
   hasPlan: boolean;
 }
 
@@ -366,6 +364,23 @@ export interface A2IssueRow {
   issues: string[];
 }
 
+/** One row of the admin list of every student interview of the Code Interview. */
+export interface A2InterviewRow {
+  interviewId: string;
+  userId: string;
+  email: string | null;
+  name: string | null;
+  githubUsername: string | null;
+  startedAt: string | null;
+  endedAt: string | null;
+  status: 'finished' | 'abandoned' | 'in progress';
+  /** A finished interview whose time ran out. */
+  timedOut: boolean;
+  recording: string | null;
+  answers: number;
+  archived: boolean;
+}
+
 /** The webcam and screen recording of an interview session, as stored on the interview. */
 export type RecordingStatus = 'started' | 'uploaded' | 'partial' | 'failed';
 
@@ -399,9 +414,8 @@ export interface AdminInterview {
   /** Absent for an interview-only interview: it is tied to an import, not to a submission. */
   submissionId?: string;
   importId?: string;
-  form?: string | null;
   /** Interview-only: the per-question log. null for the other interviews. */
-  a2?: { importId: string | null; form: string | null; questions: A2Question[] } | null;
+  a2?: { importId: string | null; questions: A2Question[] } | null;
   userId: string;
   milestoneId: string;
   status: InterviewStatus;

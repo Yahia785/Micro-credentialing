@@ -3,6 +3,7 @@ import type { RouteObject } from 'react-router';
 import { AppLayout } from './AppLayout';
 import { RequireAdmin } from './RequireAdmin';
 import { AdminReviewsPage } from '../pages/AdminReviewsPage';
+import { A2InterviewsPage } from '../pages/A2InterviewsPage';
 import { A2IssuesPage } from '../pages/A2IssuesPage';
 import { AssessmentsPage } from '../pages/AssessmentsPage';
 import { CodeInterviewPage } from '../pages/CodeInterviewPage';
@@ -99,6 +100,15 @@ export const router = createBrowserRouter([
           </RequireAdmin>
         ),
         handle: { title: 'Interview review' } satisfies RouteHandle,
+      },
+      {
+        path: 'admin/code-interviews',
+        element: (
+          <RequireAdmin>
+            <A2InterviewsPage />
+          </RequireAdmin>
+        ),
+        handle: { title: 'Code Interview: all interviews' } satisfies RouteHandle,
       },
       {
         path: 'admin/code-interview-issues',

@@ -1,4 +1,4 @@
-import type { AdminInterview, CodeVersion, AdminMainQuestion, ChatInterview, InterviewStatus, RubricSummaryItem, StudentInterview } from '../types/interview';
+import type { A2Question, AdminInterview, AdminRawTurn, CodeVersion, AdminMainQuestion, ChatInterview, InterviewStatus, RubricSummaryItem, StudentInterview } from '../types/interview';
 
 /** Student view -> what the chat shows. */
 export function chatFromStudentView(view: StudentInterview): ChatInterview {
@@ -218,4 +218,57 @@ export function codeVersionLabel(version: CodeVersion | null | undefined): strin
     // keep the raw ISO date
   }
   return `Submitted on ${when} (commit ${version.hash})`;
+}
+
+/** When one answer was given and how long after its question was shown. null parts were not stored: nothing is guessed. */
+export interface AnswerTiming {
+  answeredAt: string | null;
+  shownAt: string | null;
+  ms: number | null;
+}
+
+/**
+ * The time of every answer of an interview-only interview, from the stored turns. The student turns are matched to the answered steps in
+ * order, and only when the text is the same (otherwise that answer has no time). A question was shown when the host turn before the answer
+ * was written; the first question was shown when the clock started (`startedAt`), which is later than the turn when the questions were prepared first.
+ * The key is `${question.index}:${position in the path}`.
+ */
+export function answerTimings(questions: A2Question[], turns: AdminRawTurn[], startedAt?: string | null): Map<string, AnswerTiming> {
+  const timings = new Map<string, AnswerTiming>();
+  const studentAt = turns.map((turn, i) => (turn.role === 'student' ? i : -1)).filter((i) => i >= 0);
+  let next = 0;
+  const same = (a: string, b: string) => a.trim() === b.trim();
+  for (const question of questions) {
+    question.path.forEach((step, position) => {
+      if (step.studentAnswer === null || step.studentAnswer === undefined) return;
+      const turnAt = studentAt[next];
+      next += 1;
+      const turn = turnAt === undefined ? undefined : turns[turnAt];
+      if (!turn || !same(turn.text, step.studentAnswer) || !turn.createdAt || Number.isNaN(Date.parse(turn.createdAt))) {
+        timings.set(`${question.index}:${position}`, { answeredAt: null, shownAt: null, ms: null });
+        return;
+      }
+      let shownAt: string | null = null;
+      for (let i = turnAt - 1; i >= 0; i -= 1) {
+        if (turns[i].role === 'host') {
+          shownAt = turns[i].createdAt || null;
+          // the clock of an interview starts when it is opened, after its first question was written
+          if (i === 0 && startedAt && Date.parse(startedAt) > Date.parse(shownAt ?? '')) shownAt = startedAt;
+          break;
+        }
+      }
+      const ms = shownAt && !Number.isNaN(Date.parse(shownAt)) ? Date.parse(turn.createdAt) - Date.parse(shownAt) : null;
+      timings.set(`${question.index}:${position}`, { answeredAt: turn.createdAt, shownAt, ms: ms !== null && ms >= 0 ? ms : null });
+    });
+  }
+  return timings;
+}
+
+/** "1 min 12 s" for a time taken, or null. */
+export function formatTaken(ms: number | null): string | null {
+  if (ms === null || ms < 0) return null;
+  const totalSeconds = Math.round(ms / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return minutes > 0 ? `${minutes} min ${seconds} s` : `${seconds} s`;
 }

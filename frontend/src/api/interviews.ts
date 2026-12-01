@@ -1,5 +1,6 @@
 import { getAuthToken, API_BASE } from './config';
 import type {
+  A2InterviewRow,
   A2IssueRow,
   A2LookupResult,
   A2StartResult,
@@ -166,6 +167,12 @@ export function claimA2Record(milestoneId: string, importId: string) {
 /** Creates the student's one interview from the linked record. The session key stays in memory only. */
 export function startA2Interview(milestoneId: string) {
   return request<A2StartResult>('/a2/student/start', { method: 'POST', body: { milestoneId } });
+}
+
+/** Admins only: every student interview of the Code Interview (practice interviews are not in it). */
+export async function getA2Interviews(includeArchived = false) {
+  const data = await request<{ rows: A2InterviewRow[] }>(`/a2/admin/interviews${includeArchived ? '?includeArchived=1' : ''}`);
+  return data.rows;
 }
 
 /** Admins only: what needs a look in the interview-only flow. */
