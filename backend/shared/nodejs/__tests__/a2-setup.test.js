@@ -53,6 +53,13 @@ describe('permissions in template.yaml', () => {
     });
   });
 
+  it('lets the functions that read an assessment read the Milestones table (a unit test with a mocked database cannot see a missing permission)', () => {
+    ['GetInterviewFunction', 'A2AdminIssuesFunction', 'A2StudentFunction'].forEach((fn) => {
+      const reads = (resources[fn].Properties.Policies || []).some((p) => (p.DynamoDBReadPolicy || p.DynamoDBCrudPolicy || {}).TableName === 'Milestones');
+      expect({ fn, reads }).toEqual({ fn, reads: true });
+    });
+  });
+
   it('passes the table name to every function', () => {
     expect(template.Globals.Function.Environment.Variables.IMPORTED_SUBMISSIONS_TABLE).toEqual({ Sub: 'ImportedSubmissions-${Environment}' });
   });

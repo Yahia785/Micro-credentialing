@@ -270,6 +270,29 @@ describe('the admin list', () => {
   });
 });
 
+describe('a student opening their interview (the page polls GET /interviews/{id}?peek=1)', () => {
+  const accessDenied = Object.assign(new Error('not authorized to perform: dynamodb:GetItem on table/Milestones'), { name: 'AccessDeniedException' });
+  const { getInterview } = require('../services/interview-service');
+
+  it('still gets the interview when the assessment cannot be read (the archived check never breaks the page)', async () => {
+    linked();
+    const { interviewId } = await student.start({ userId: U1, milestoneId: M, now: NOW, invokePrepare });
+    getMilestone.mockRejectedValue(accessDenied);
+    const { interview } = await getInterview({ userId: U1, interviewId, isAdmin: false, peek: true, now: NOW + 1000 });
+    expect(interview).toMatchObject({ interviewId, status: 'in_progress' });
+  });
+
+  it('is a 404 when the assessment is archived, and an admin is never asked', async () => {
+    linked();
+    const { interviewId } = await student.start({ userId: U1, milestoneId: M, now: NOW, invokePrepare });
+    getMilestone.mockResolvedValue({ ...MILESTONE, archived: true });
+    await expect(getInterview({ userId: U1, interviewId, isAdmin: false, peek: true, now: NOW + 1000 })).rejects.toMatchObject({ statusCode: 404 });
+    getMilestone.mockClear();
+    await expect(getInterview({ userId: 'admin', interviewId, isAdmin: true, now: NOW + 1000 })).resolves.toBeDefined();
+    expect(getMilestone).not.toHaveBeenCalled();
+  });
+});
+
 describe('the handler', () => {
   const event = (httpMethod, path, body, query) => ({ httpMethod, path, body: body && JSON.stringify(body), queryStringParameters: query, requestContext: { authorizer: { claims: { sub: U1 } } }, headers: {} });
 

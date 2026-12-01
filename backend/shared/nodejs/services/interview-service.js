@@ -636,7 +636,13 @@ async function getInterview({ userId, interviewId, isAdmin, peek = false, sessio
   if (stored.userId !== userId && !isAdmin) throw new ForbiddenError('You can only view your own interview');
   // An interview of an archived assessment is not shown to the student.
   if (!isAdmin && stored.milestoneId) {
-    const milestone = await getMilestone(stored.milestoneId);
+    let milestone = null;
+    try {
+      milestone = await getMilestone(stored.milestoneId);
+    } catch (error) {
+      // The archived check is secondary: if the assessment cannot be read, the student still gets their own interview.
+      log.warn('Could not read the assessment to check whether it is archived', { interviewId, error: error.name });
+    }
     if (milestone && milestone.archived === true) throw new NotFoundError('Interview');
   }
 

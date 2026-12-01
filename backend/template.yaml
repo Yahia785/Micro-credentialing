@@ -1782,6 +1782,9 @@ Resources:
             TableName: !Ref InterviewsTable
         - DynamoDBReadPolicy:
             TableName: Users
+        # A student does not open an interview of an archived assessment: the assessment is read for its archived flag.
+        - DynamoDBReadPolicy:
+            TableName: Milestones
         # The admin view includes the submitted code.
         - DynamoDBReadPolicy:
             TableName: Submissions
@@ -1932,6 +1935,9 @@ Resources:
             TableName: !Ref InterviewsTable
         - DynamoDBReadPolicy:
             TableName: Users
+        # Rows of an archived assessment are left out of the list.
+        - DynamoDBReadPolicy:
+            TableName: Milestones
 
   # ------------------------------------------
   # LAMBDA: Flags interview-only interviews whose time limit passed without a finish as abandoned (scheduled, not an API route)
