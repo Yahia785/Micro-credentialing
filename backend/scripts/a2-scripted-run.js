@@ -12,7 +12,7 @@
 // Each scripted path is one function of one student: a fresh interview is started for the student, positioned at that function (the earlier
 // functions are not answered), and the typed answers are sent one by one. After each answer the engine's check result, case and next question
 // are compared with what the script expects. Writes <base>/scripted/results.md: every mismatch first, then every path.
-// --fake-model uses a deterministic stand-in for the checker, the judge of case 2 and the writer of the smaller step: it shows that the routing,
+// --fake-model uses a deterministic stand-in for the checker, the reader of value answers and the judge of case 2: it shows that the routing,
 // the checks and the labels work, not how good a real model is. Nothing of a student is written inside the repo.
 const fs = require('fs');
 const path = require('path');
@@ -40,19 +40,7 @@ function inject(relative, exportsValue) {
 }
 
 const MILESTONE = { milestoneId: 'milestone_scripted', title: 'Code Interview', language: 'cpp', timeLimit: 5000, memoryLimit: 256000, interview: { enabled: true, interviewOnly: true, source: 'a2-pilot', timeLimitMinutes: 20, maxFollowUpsPerMainQuestion: 2, promptVersion: 'host.a2', themes: [] } };
-const WORD = { correct: 'right', wrong: 'wrong', unclear: 'unclear', partly: 'partly' };
-
-/** The value of a stop as a student would type it: without the quotes of a string, "" for the empty string. */
-const typedValue = (value) => { const inner = String(value).replace(/^"|"$/g, ''); return inner === '' ? '""' : inner; };
-/** A plausible wrong value: a number one more, a string with a letter added. */
-function wrongValue(value) {
-  const v = String(value);
-  if (/^-?\d+$/.test(v.trim())) return String(Number(v) + 1);
-  const inner = v.replace(/^"|"$/g, '');
-  return inner === '' ? '"x"' : `"${inner}x"`;
-}
-/** What the smaller code step's intent types: the right value of the variable at the stop that was asked, or a plausible wrong one. */
-const fillIntent = (intent, asked) => (intent === 'right' ? typedValue(asked.expected) : typedValue(wrongValue(asked.expected)));
+const WORD = { correct: 'right', wrong: 'wrong', unclear: 'unclear', partly: 'partly', dont_know: "don't know" };
 
 function loadInputs() {
   // The plans decide who is run: a plan carries the importId and the student of the CURRENT import to dev. The repo facts (commit, inputs, header)
@@ -93,18 +81,9 @@ async function runPath({ student, fn, path: scripted, inputs, memory, service, a
   const steps = scripted.steps;
   for (let i = 0; i < steps.length && !ended; i += 1) {
     const st = steps[i];
-    let typed = st.answer;
-    let intentNote = '';
-    if (st.intent) {
-      // a smaller code step: the question was built from what the agent picked, so the value is filled in now, from the question really asked
-      const open = memory.store.get(started.interviewId).meta.a2Log[index].path.slice(-1)[0];
-      if (!open || open.type !== 'smallStep' || open.studentAnswer !== null || open.skipped) { mismatches.push(`step ${i + 1}: expected a smaller code step to answer (intent ${st.intent}), but none is open`); break; }
-      if (st.expectValue && typedValue(open.expected) !== st.expectValue) mismatches.push(`step ${i + 1}: the smaller step asked about ${open.variable} (${open.expression}) at stop ${open.stop} whose true value is ${open.expected}, not "${st.expectValue}"`);
-      typed = st.intent === 'named-wrong' ? `${open.expression} is ${typedValue(open.expected)}x` : fillIntent(st.intent, open);
-      intentNote = ` [intent ${st.intent}: ${open.variable} (${open.expression}) at stop ${open.stop}, true value ${open.expected}]`;
-    }
-    const row = { n: i + 1, asked: currentText, typed: `${typed}${intentNote}`, expected: WORD[st.expected] || st.expected, expectedCase: st.case || null };
-    if (currentText.trim() !== String(st.asks).trim() && !String(st.asks).startsWith('(a smaller code step')) {
+    const typed = st.answer;
+    const row = { n: i + 1, asked: currentText, typed, expected: WORD[st.expected] || st.expected, expectedCase: st.case || null };
+    if (currentText.trim() !== String(st.asks).trim()) {
       mismatches.push(`step ${i + 1}: expected the engine to ask "${st.asks}" but it asked "${currentText}"`);
     }
     at += 1000;
@@ -113,6 +92,8 @@ async function runPath({ student, fn, path: scripted, inputs, memory, service, a
     const answered = entry.path.filter((p) => p.studentAnswer !== null)[i];
     row.actual = answered ? answered.result : '(not recorded)';
     row.method = answered ? `${answered.method}${answered.decidedBy ? ` (${answered.decidedBy})` : ''}` : '';
+    if (st.expectLabel && (!answered || answered.label !== st.expectLabel)) mismatches.push(`step ${i + 1}: expected the step to be labelled "${st.expectLabel}", got ${answered && answered.label ? `"${answered.label}"` : 'no label'}`);
+    row.stepLabel = answered && answered.label ? answered.label : '';
     if (st.expectMethod && (!answered || answered.method !== st.expectMethod || answered.modelUsed)) mismatches.push(`step ${i + 1}: expected the answer to be decided by ${st.expectMethod} without the model, got ${answered ? `${answered.method}${answered.modelUsed ? ' with a model call' : ''}` : 'nothing recorded'}`);
     row.quote = answered && answered.quote ? answered.quote : '';
     row.actualCase = entry.case;
@@ -120,12 +101,8 @@ async function runPath({ student, fn, path: scripted, inputs, memory, service, a
     if (st.case && entry.case !== st.case) mismatches.push(`step ${i + 1}: expected case ${st.case}, got ${entry.case === null ? 'none yet' : entry.case}`);
     if (result.ended) { ended = true; row.next = '(interview ended)'; } else row.next = result.question;
     const nextExpected = steps[i + 1] ? steps[i + 1].asks : null;
-    if (nextExpected && !String(nextExpected).startsWith('(a smaller code step') && !ended && result.question && result.question.trim() !== String(nextExpected).trim()) {
+    if (nextExpected && !ended && result.question && result.question.trim() !== String(nextExpected).trim()) {
       row.nextNote = `expected: ${nextExpected}`;
-    }
-    if (nextExpected && String(nextExpected).startsWith('(a smaller code step')) {
-      const nextStep = entry.path[entry.path.length - 1];
-      if (!(nextStep && nextStep.type === 'smallStep' && nextStep.studentAnswer === null && !nextStep.skipped)) mismatches.push(`step ${i + 1}: expected a smaller code step to be asked next, got "${result.question || '(nothing)'}"`);
     }
     currentText = result.question || '';
     rows.push(row);
@@ -146,7 +123,7 @@ function render(results, meta) {
   md.push('## Every path', '');
   for (const r of results) {
     md.push(`### ${r.id}: ${r.label}${r.mismatches.length ? ' (MISMATCH)' : ''}`, '', '| # | asked | typed | expected | actual | how | case | engine asks next |', '|---|---|---|---|---|---|---|---|');
-    r.rows.forEach((row) => md.push(`| ${row.n} | ${cell(row.asked)} | ${cell(row.typed)} | ${row.expected}${row.expectedCase ? ` (case ${row.expectedCase})` : ''} | ${row.actual}${row.quote ? ` ("${cell(row.quote)}")` : ''} | ${row.method} | ${row.actualCase === null ? '' : row.actualCase} | ${cell(row.next)}${row.nextNote ? ` (${cell(row.nextNote)})` : ''} |`));
+    r.rows.forEach((row) => md.push(`| ${row.n} | ${cell(row.asked)} | ${cell(row.typed)} | ${row.expected}${row.expectedCase ? ` (case ${row.expectedCase})` : ''} | ${row.actual}${row.stepLabel ? ` [${row.stepLabel}]` : ''}${row.quote ? ` ("${cell(row.quote)}")` : ''} | ${row.method} | ${row.actualCase === null ? '' : row.actualCase} | ${cell(row.next)}${row.nextNote ? ` (${cell(row.nextNote)})` : ''} |`));
     md.push('', `Final label: **${r.finalLabel}**`, '');
   }
   return `${md.join('\n')}\n`;
@@ -192,19 +169,12 @@ async function main() {
     return results;
   };
 
-  // the fake writer follows the real writer's rule: the first variable, at the first stop whose value is not the same as at stop 1
-  const writeAtChange = ({ message }) => {
-    const first = /^- (.*?): (.*)$/m.exec(message);
-    const stops = [...message.matchAll(/^Stop (\d+): (.*)$/gm)].map((m) => ({ n: Number(m[1]), text: m[2] }));
-    const changed = stops.find((st) => st.text !== (stops[0] || {}).text);
-    return { variable: first[1], stop: changed ? changed.n : 1 };
-  };
-  const fake = fakeModel({ write: writeAtChange });
+  const fake = fakeModel();
   const dry = await run(fake);
   const calls = fake.kinds;
-  const total = calls.check + calls.extract + calls.judge + calls.write;
+  const total = calls.check + calls.extract + calls.judge;
   if (REAL) {
-    console.log(`The scripted run needs about ${total} model calls (reader of value answers ${calls.extract}, checker of compile errors and fixed follow-ups ${calls.check}, judge of case 2 ${calls.judge}, writer of the smaller step ${calls.write}), plus a retry now and then. They go to Bedrock with your AWS credentials.`);
+    console.log(`The scripted run needs about ${total} model calls (reader of value answers ${calls.extract}, checker of compile errors and fixed follow-ups ${calls.check}, judge of case 2 ${calls.judge}), plus a retry now and then. They go to Bedrock with your AWS credentials.`);
     if (!flag('--yes')) { console.log('Not run. Add --yes to run them.'); return; }
   }
   let results = dry;

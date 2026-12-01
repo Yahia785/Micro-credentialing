@@ -58,7 +58,7 @@ function resolveRepos(spec) {
   return items;
 }
 
-/** GitHub Classroom names repositories <assignment>-<username>. */
-const usernameFromRepoName = (name) => { const m = /^assignment-02-(.+)$/i.exec(name); return m ? m[1] : name; };
+/** GitHub Classroom names repositories <assignment>-<username>; the course may put a prefix in front (compe-assignment-02-<username>). */
+const usernameFromRepoName = (name) => { const m = /^(?:[a-z0-9]+-)?assignment-02-(.+)$/i.exec(name); return m ? m[1] : name; };
 
 module.exports = { listCommits, showFile, cloneBare, resolveRepos, usernameFromRepoName, isGitDir, looksLikeUrl };

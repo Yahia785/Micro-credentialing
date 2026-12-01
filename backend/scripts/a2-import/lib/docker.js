@@ -3,7 +3,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 
 const IMAGE = 'gcc:13';
 const RUNNER_FLAGS = '-std=c++17 -O2'; // the runner image's flags
@@ -11,6 +11,21 @@ const SANITIZER_FLAGS = '-std=c++17 -O1 -g -fsanitize=address,undefined -fno-omi
 const RUN_TIMEOUT_S = 5;
 
 const docker = (args, options = {}) => spawnSync('docker', args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, ...options });
+
+/** The same call without blocking, so that several containers can work at once. Resolves { status, stdout, stderr } (status null after the timeout). */
+function dockerAsync(args, { timeout = 0 } = {}) {
+  return new Promise((resolve) => {
+    const child = spawn('docker', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+    const timer = timeout ? setTimeout(() => { timedOut = true; child.kill(); }, timeout) : null;
+    child.stdout.on('data', (d) => { if (stdout.length < 1e6) stdout += d; });
+    child.stderr.on('data', (d) => { if (stderr.length < 1e6) stderr += d; });
+    child.on('error', (error) => { if (timer) clearTimeout(timer); resolve({ status: null, stdout, stderr: `${stderr}${error.message}` }); });
+    child.on('close', (status) => { if (timer) clearTimeout(timer); resolve({ status: timedOut ? null : status, stdout, stderr }); });
+  });
+}
 
 function dockerAvailable() {
   const r = docker(['info', '--format', '{{.ServerVersion}}']);
@@ -30,7 +45,7 @@ function makeDocker({ image = IMAGE } = {}) {
 
   function exec(script, timeoutMs = 120000) {
     start();
-    return docker(['exec', container, 'sh', '-c', script], { timeout: timeoutMs });
+    return dockerAsync(['exec', container, 'sh', '-c', script], { timeout: timeoutMs });
   }
 
   const read = (file) => { try { return fs.readFileSync(path.join(workDir, file), 'utf8'); } catch { return ''; } };
@@ -39,7 +54,7 @@ function makeDocker({ image = IMAGE } = {}) {
   async function compile(source) {
     fs.writeFileSync(path.join(workDir, 'main.cpp'), source);
     fs.rmSync(path.join(workDir, 'build.code'), { force: true });
-    exec(`g++ ${RUNNER_FLAGS} -fmax-errors=30 -o build.bin main.cpp > build.log 2>&1; echo $? > build.code`);
+    await exec(`g++ ${RUNNER_FLAGS} -fmax-errors=30 -o build.bin main.cpp > build.log 2>&1; echo $? > build.code`);
     return { ok: read('build.code').trim() === '0', errors: read('build.log').slice(0, 8000) };
   }
 
@@ -53,8 +68,10 @@ function makeDocker({ image = IMAGE } = {}) {
     fs.writeFileSync(path.join(workDir, 'inputs.txt'), `${cmds.join('\n')}\n`);
     for (const f of fs.readdirSync(workDir)) if (/^(san|plain)\./.test(f)) fs.rmSync(path.join(workDir, f), { force: true });
     const script = [
-      `g++ ${SANITIZER_FLAGS} -o san.bin main.cpp > san.log 2>&1; echo $? > san.build`,
-      `g++ ${RUNNER_FLAGS} -o plain.bin main.cpp > plain.log 2>&1; echo $? > plain.build`,
+      // the two builds do not depend on each other: they run side by side
+      `(g++ ${SANITIZER_FLAGS} -o san.bin main.cpp > san.log 2>&1; echo $? > san.build) &`,
+      `(g++ ${RUNNER_FLAGS} -o plain.bin main.cpp > plain.log 2>&1; echo $? > plain.build) &`,
+      'wait',
       'export ASAN_OPTIONS=detect_leaks=0:abort_on_error=0',
       'i=0',
       'while IFS= read -r line; do',
@@ -63,7 +80,7 @@ function makeDocker({ image = IMAGE } = {}) {
       '  i=$((i+1))',
       'done < inputs.txt',
     ].join('\n');
-    exec(script, 120000 + cmds.length * 25000);
+    await exec(script, 120000 + cmds.length * 25000);
     const num = (f) => { const t = read(f).trim(); return t === '' ? null : Number(t); };
     return {
       sanCompile: { ok: read('san.build').trim() === '0', errors: read('san.log').slice(0, 2000) },
@@ -91,7 +108,7 @@ function makeDocker({ image = IMAGE } = {}) {
       '  i=$((i+1))',
       'done < inputs.txt',
     ].join('\n');
-    exec(script, 60000 + cmds.length * (timeoutS + 5) * 1000);
+    await exec(script, 60000 + cmds.length * (timeoutS + 5) * 1000);
     const num = (f) => { const t = read(f).trim(); return t === '' ? null : Number(t); };
     return {
       compile: { ok: read('rp.build').trim() === '0', errors: read('rp.log').slice(0, 8000) },
@@ -109,4 +126,22 @@ function makeDocker({ image = IMAGE } = {}) {
   return { compile, runInputs, runPlain, cleanup, workDir };
 }
 
-module.exports = { makeDocker, dockerAvailable, IMAGE, RUNNER_FLAGS, SANITIZER_FLAGS };
+/**
+ * Several containers behind one object: every call goes to a free one (or waits for one). Each has its own work folder, so calls do not
+ * disturb each other. `workers` 1 is the same as makeDocker. The results are the same as with one container: only the time changes.
+ */
+function makeDockerPool({ workers = 1, image = IMAGE } = {}) {
+  const size = Math.max(1, Math.floor(workers));
+  const members = Array.from({ length: size }, () => makeDocker({ image }));
+  const free = [...members];
+  const waiting = [];
+  const acquire = () => (free.length ? Promise.resolve(free.pop()) : new Promise((resolve) => waiting.push(resolve)));
+  const release = (member) => { const next = waiting.shift(); if (next) next(member); else free.push(member); };
+  const through = (method) => async (args) => {
+    const member = await acquire();
+    try { return await member[method](args); } finally { release(member); }
+  };
+  return { size, compile: through('compile'), runInputs: through('runInputs'), runPlain: through('runPlain'), cleanup: () => members.forEach((m) => m.cleanup()) };
+}
+
+module.exports = { makeDocker, makeDockerPool, dockerAvailable, IMAGE, RUNNER_FLAGS, SANITIZER_FLAGS };

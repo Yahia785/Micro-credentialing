@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Builds every student's interview plan (M4a) and a review file to read.
+// Builds every student's interview plan (version 4) and a review file to read.
 //
 //   node scripts/a2-import/plan.js                                  records from the dry-run folder, code from the local repos, plans local only
 //   node scripts/a2-import/plan.js --env dev                        records from the ImportedSubmissions-dev table, code from S3; also writes
@@ -8,20 +8,20 @@
 // --records     folder of dry-run record JSON files (default D:/a2-pilot-test/out)
 // --repos       folder of the fake/real repositories the records came from (local mode; default D:/a2-pilot-test/repos)
 // --out         where plans and plan-review.md go (default D:/a2-pilot-test/plans). Never inside the repo.
-// --overrides   JSON keyed by GitHub username: { "user": { "reverseList": { "pauseLine": 7, "variables": [{ "name": "left number", "expr": "vec[left]" }],
-//               "k": 2 } } }   (default <out>/overrides.json, optional)
 // --only        build the plan of one GitHub username only
+// --workers    containers that build and run candidates side by side (default 6; 1 is the slow way, the plans are the same)
+// --timing     print where the time went for each student (docker calls and their time)
 // --refresh-reference   compute the reference answers again (they are saved in <out>/reference.json)
 //
 // Needs Docker (gcc:13, --network none): the student's code runs only there.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { dockerAvailable, makeDocker } = require('./lib/docker');
+const { dockerAvailable, makeDocker, makeDockerPool } = require('./lib/docker');
 const git = require('./lib/git');
 const { makeStore } = require('./lib/store');
 const { tableFor, DEFAULT_BUCKET, DEFAULT_REGION, normalizeUsername } = require('./lib/common');
-const { assignForms, PLANNABLE } = require('./lib/plan-rules');
+const { PLANNABLE } = require('./lib/plan-rules');
 const { buildPlan } = require('./lib/plan-build');
 const { computeReference, questionInputs } = require('./lib/reference');
 const { renderReview } = require('./lib/plan-review');
@@ -37,9 +37,17 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--refresh-reference') args.refreshReference = true;
-    else if (['--records', '--repos', '--out', '--overrides', '--only', '--env', '--table', '--bucket', '--region'].includes(a)) { args[a.slice(2)] = argv[i + 1]; i += 1; } else throw new Error(`unknown argument ${a}`);
+    else if (a === '--timing') args.timing = true;
+    else if (['--records', '--repos', '--out', '--only', '--workers', '--env', '--table', '--bucket', '--region'].includes(a)) { args[a.slice(2)] = argv[i + 1]; i += 1; } else throw new Error(`unknown argument ${a}`);
   }
   return args;
+}
+
+/** The same docker with the calls counted and timed (docker time adds up the calls, which can overlap). */
+function timed(docker) {
+  const stats = { runInputs: { n: 0, ms: 0 }, runPlain: { n: 0, ms: 0 } };
+  const wrap = (name) => async (args) => { const t = Date.now(); try { return await docker[name](args); } finally { stats[name].n += 1; stats[name].ms += Date.now() - t; } };
+  return { size: docker.size, stats, runInputs: wrap('runInputs'), runPlain: wrap('runPlain'), cleanup: docker.cleanup };
 }
 
 /** The plan as it is stored in the table: no line text (a line of the student's code) outside the question texts. */
@@ -88,13 +96,8 @@ async function main() {
     console.log(`reference answers computed: ${refPath}`);
   }
 
-  const overridesPath = args.overrides || path.join(args.out, 'overrides.json');
-  const overridesAll = fs.existsSync(overridesPath) ? Object.fromEntries(Object.entries(JSON.parse(fs.readFileSync(overridesPath, 'utf8'))).map(([u, v]) => [normalizeUsername(u), v])) : {};
-  if (Object.keys(overridesAll).length) console.log(`overrides for ${Object.keys(overridesAll).length} students from ${overridesPath}`);
-
   let loaded = await loadRecords(args, store);
   const everyone = loaded.map((l) => l.record);
-  const forms = assignForms(everyone); // forms are assigned over everyone, so --only does not change them
   const outcomes = [];
   if (args.only) {
     const wanted = normalizeUsername(args.only);
@@ -111,21 +114,24 @@ async function main() {
     records[record.importId] = record;
     const prefix = `  ${record.githubUsername} (${record.status}) ... `;
     let plan;
-    if (!PLANNABLE.has(record.status)) plan = { version: 1, importId: record.importId, githubUsername: record.githubUsername, status: record.status, noPlan: `status ${record.status}: there is no code to ask about`, questions: [], notes: [], log: [] };
+    if (!PLANNABLE.has(record.status)) plan = { version: 4, importId: record.importId, githubUsername: record.githubUsername, status: record.status, noPlan: `status ${record.status}: there is no code to ask about`, questions: [], notes: [], log: [] };
     else {
       const files = await loadFiles(record, args, store);
       if (!files || files.code === null) throw new Error(`${record.githubUsername}: the code could not be read`);
-      const docker = makeDocker();
+      const pool = makeDockerPool({ workers: Number(args.workers) || 6 });
+      const docker = args.timing ? timed(pool) : pool;
+      const started = Date.now();
       try {
-        plan = await buildPlan({ record, code: files.code, studentHeader: files.header, form: forms.get(record.importId), assets, reference, docker, overrides: overridesAll[record.githubUsername] || {} });
-      } finally { docker.cleanup(); }
+        plan = await buildPlan({ record, code: files.code, studentHeader: files.header, assets, reference, docker });
+      } finally { pool.cleanup(); }
+      if (args.timing) console.log(`    ${record.githubUsername}: ${((Date.now() - started) / 1000).toFixed(1)} s, ${docker.stats.runInputs.n} runInputs (${(docker.stats.runInputs.ms / 1000).toFixed(0)} s of docker time), ${docker.stats.runPlain.n} runPlain (${(docker.stats.runPlain.ms / 1000).toFixed(0)} s), ${pool.size} workers`);
     }
     fs.writeFileSync(path.join(args.out, `${record.importId}.json`), JSON.stringify(plan, null, 2));
     const written = Boolean(store && !plan.noPlan);
     if (written) await store.setPlan(record.importId, planForRecord(plan));
     plans.push(plan);
     outcomes.push(outcomeFor(record, plan, { written }));
-    console.log(prefix + (plan.noPlan ? `NO PLAN: ${plan.noPlan}` : `form ${plan.form}, ${plan.questions.length} questions${written ? ', plan written' : ''}${plan.log.length ? `, ${plan.log.length} log lines` : ''}`));
+    console.log(prefix + (plan.noPlan ? `NO PLAN: ${plan.noPlan}` : `${plan.questions.length} questions${written ? ', plan written' : ''}${plan.log.length ? `, ${plan.log.length} log lines` : ''}`));
   }
   plans.sort((a, b) => (a.githubUsername < b.githubUsername ? -1 : 1));
   fs.writeFileSync(path.join(args.out, 'plan-review.md'), renderReview(plans, { records }));

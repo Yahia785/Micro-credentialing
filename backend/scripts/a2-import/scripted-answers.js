@@ -8,7 +8,8 @@
 // answers, so they are written OUTSIDE the repo only (the script refuses a folder inside it).
 //
 // Coverage: for every function, each case (1 to 4) that the fake students' code allows gets at least two scripted paths, and the unclear
-// path (a vague answer, then "Can you give the exact result?") at least two. A path is one main answer and the follow-ups that follow it.
+// path (a vague answer, then "Can you give the exact result?") at least two. Two more kinds per function: "I don't know" (no clarify question,
+// counted as not right, the label says so) and an explained answer with no value (the clarify question, the step says "explained, no value"). A path is one main answer and the follow-ups that follow it.
 // Case 1 and 3 need a student whose code is right for that function; cases 2 and 4 one whose code is wrong.
 const fs = require('fs');
 const os = require('os');
@@ -47,47 +48,54 @@ const insideRepo = (p) => { const rel = path.relative(REPO_ROOT, path.resolve(p)
 // ---- what a student might type ----------------------------------------------------------------------------------------------------
 
 /** The main logic answer in three formats (right) and the wrong ones, per function. `key` is the plan's answer key. */
+/** What a student types who does not know. */
+const DONT_KNOW = ["I don't know", 'no idea', "I'm not sure", 'not sure about the exact answer'];
+
 const LOGIC = {
   reverseList: {
     right: (key) => [key, `It needs ${key} swaps: the outer pair and then the next pair`, `${key} I think`],
     wrong: () => ['5', 'I would say 4 swaps, one for every element but the last', '3'],
-    unclear: ['A few, it depends on how the loop is written', 'Not sure, maybe half of them'],
+    unclear: ['A few, it depends on how the loop is written', 'It depends, maybe half of them'],
+    explained: 'It walks in from both ends and swaps each pair until the pointers meet in the middle',
   },
   splitString: {
     right: (key) => [key, `It returns four pieces: empty, a, empty, b`, `[ ${key.replace(/", "/g, '" , "')} ]`],
     wrong: () => ['"a", "b"', 'Just two pieces, "a" and "b", because the empty ones are skipped', '"", "a", "b"'],
-    unclear: ['A list with the letters in it, not sure about the empty ones', 'It splits it at the commas'],
+    unclear: ['A list with the letters in it, maybe some empty ones', 'It splits it at the commas'],
+    explained: 'The function scans the string and cuts it at each delimiter into separate pieces',
   },
   playCraps: {
     right: (key) => [key, `It returns ${key}, the house wins on the 7`, `${key}, i think`],
     wrong: () => ['0', 'The player wins right away so 0', '2'],
     unclear: ['Somebody wins at some point', 'It depends on the point number'],
+    explained: 'It keeps rolling the dice until the player wins or loses by the rules',
   },
   mode: {
     right: (key) => [key, `${key}, the tie goes to the smaller number`, `it's ${key}`],
     wrong: () => ['5', 'The mode is 9', '5 and 2'],
-    unclear: ['5 or 2, they appear equally often', 'Not sure about the tie'],
+    unclear: ['5 or 2, they appear equally often', 'It depends on how the tie is broken'],
+    explained: 'It counts how often each number shows up and keeps the most frequent',
   },
 };
 
 /**
- * The three paths added for the checker fix of explained answers (D1). Each names its student; the answer is typed as written.
+ * The two paths added for the checker fix of explained answers (D1). Each names its student; the answer is typed as written.
  *   P1  an explained main answer whose LAST list is right (the quoted pieces sit inside a sentence)
  *   P2  an explained main answer whose last list is wrong (an empty piece is missing)
- *   P3  a smaller code step about `current`, answered "current is ax" (a lead, then a value that is not "a"): wrong by compare, no model call
  */
 const D1_PATHS = [
   { user: 'fakeuser08', name: 'P1', logicRight: true, goodFollowUps: true, variant: 0, answer: 'the first comma gives an empty piece, then "a", then another empty one between the two commas, then "b". so "", "a", "", "b"', label: 'P1 explained main answer, last list right' },
   { user: 'fakeuser05', name: 'P2', logicRight: false, goodFollowUps: true, variant: 0, answer: 'first an empty one, then "a", then "b". so "", "a", "b"', label: 'P2 explained main answer, last list wrong' },
-  { user: 'fakeuser04', name: 'P3', logicRight: false, goodFollowUps: true, variant: 0, answer: 'Just two pieces, "a" and "b", because the empty ones are skipped', lastStep: { intent: 'named-wrong', expected: 'wrong', expectMethod: 'compare', expectValue: 'a' }, label: 'P3 smaller step about current answered "current is ax", wrong by compare' },
 ];
 
 const bigger = (text) => {
   const t = String(text);
+  if (t.trim() === '[]') return '["x"]';
   if (/-?\d+/.test(t)) return t.replace(/-?\d+/, (n) => String(Number(n) + 1));
-  if (/"[^",]/.test(t)) return t.replace(/"([^",])/, '"x');
-  if (t.includes('""')) return t.replace('""', '"x"');
-  return t === '[]' ? '[0]' : `${t}x`;
+  // a list of quoted pieces: the same list without its last piece (or one piece "x" when there is only one)
+  const items = t.match(/"[^"]*"/g);
+  if (items) return items.length > 1 ? `[${items.slice(0, -1).join(', ')}]` : '["x"]';
+  return `${t}x`;
 };
 
 /** A code answer (predict output, a trace stop "name=value, ...", a what-if output) in three formats. */
@@ -101,8 +109,6 @@ function codeFormats(answer) {
   }
   return [a, `It gives ${a}`, a.replace(/[\[\]{}]/g, '').replace(/,\s*/g, ' ')];
 }
-/** The first variable of a stop ("left number=1, right number=5" gives "left number=1"): the scripted answers to a smaller code step are about ONE variable at the first stop. */
-const firstPair = (stop) => String(stop).split(/,\s*(?=[^,=]+=)/)[0];
 /** A wrong answer to a smaller logic question: the key made different (a number one more; a list without its empty pieces). */
 function wrongLogic(key, variant) {
   const k = String(key);
@@ -112,16 +118,6 @@ function wrongLogic(key, variant) {
 const wrongCode = (answer) => codeFormats(bigger(answer))[0];
 
 // ---- the scripted paths ------------------------------------------------------------------------------------------------------------
-
-/**
- * A smaller code step: the engine builds the question from the breakpoint template once the agent has picked the variable and the stop, so the
- * script cannot know them. The step carries an INTENT ("right" or "wrong"); the scripted run fills in the value at run time from the question
- * that was really asked (right: the true private value of that variable at that stop; wrong: a plausible wrong value).
- */
-const smallStep = (m, good) => ({
-  asks: `(a smaller code step: the engine builds it from the breakpoint template on line ${m.line} (${m.input.display}); the agent only picks the variable and the stop)`,
-  kind: 'smallStep', intent: good ? 'right' : 'wrong', answer: null, expected: good ? 'correct' : 'wrong', answerType: 'code', key: 'the private value of the variable at the stop that is asked about',
-});
 
 const caseOf = (q, logicRight) => (q.codeRight === true ? (logicRight ? 1 : 3) : (logicRight ? 2 : 4));
 
@@ -140,7 +136,7 @@ function followUpSteps(q, c, good, variant, plan) {
   const steps = [];
   const f1 = co.followUp1;
   const f2 = co.followUp2;
-  const pick = (answer) => codeFormats(answer)[variant % 3];
+  const pick = (answer) => (String(answer).trim() === '[]' ? '[]' : codeFormats(answer)[variant % 3]);
   const bug = (f) => (f && f.bug) || null;
   const bugText = (b) => {
     if (!b) return null;
@@ -150,23 +146,21 @@ function followUpSteps(q, c, good, variant, plan) {
     return meta.bugs && meta.bugs[0] ? meta.bugs[0].description : null;
   };
 
-  if (c === 1) {
-    if (f1 && f1.text) steps.push({ asks: sh(f1, f1.answer), kind: f1.type, answer: good ? pick(f1.answer) : wrongCode(f1.answer), expected: good ? 'correct' : 'wrong', answerType: 'code', key: f1.answer });
-    if (f2 && f2.text) steps.push({ asks: sh(f2, f2.answer), kind: f2.type, answer: good ? pick(f2.answer) : (f2.type === 'whatIf' ? 'It would stay the same' : wrongCode(f2.answer)), expected: good ? 'correct' : 'wrong', answerType: 'code', key: f2.answer });
+  /** A code follow-up (what-if output, what-if state, predict on buggy code) with a right or a wrong answer. */
+  const codeStep = (fu, wrongText) => ({ asks: sh(fu, fu.answer), kind: fu.type, answer: good ? pick(fu.answer) : (wrongText || wrongCode(fu.answer)), expected: good ? 'correct' : 'wrong', answerType: 'code', key: fu.answer });
+  if (c === 1 || c === 3) {
+    // "it stays the same" is a specific wrong answer to a what-if output question (the output before the change)
+    if (f1 && f1.text) steps.push(codeStep(f1, f1.type === 'whatIf' && variant % 2 === 1 && String(f1.answer).trim() !== '[]' ? 'It would stay the same' : null));
+    if (f2 && f2.text) steps.push(codeStep(f2, null));
   } else if (c === 2) {
     const why = bugText(bug(f1));
     // the right answers name the real cause and the real line and change of THEIR code (lib/right-answers.js); the wrong ones are plainly wrong
     const mine = caseTwoAnswers({ bug: bug(f1), code: codeOf(plan), fn: q.function, description: why });
     steps.push({ asks: f1.text, kind: 'debug', answer: good ? mine.why : 'I think the compiler or the test is wrong, my code looks fine', expected: good ? 'correct' : 'wrong', answerType: 'code', key: `explains why their code gives ${f1.theirOutput} (the bug${why ? `: ${why}` : ''})` });
-    steps.push({ asks: f2.text, kind: 'change', answer: good ? mine.line : mine.wrongLine, expected: good ? 'correct' : 'wrong', answerType: 'code', key: good ? `a specific line of their function and the change (the bug is on line ${mine.lineNumber === null ? '?' : mine.lineNumber})` : 'a line that is not where the bug is' });
-  } else if (c === 3) {
-    if (f1 && f1.text) steps.push({ asks: sh(f1, f1.answer), kind: 'predict', answer: good ? pick(f1.answer) : wrongCode(f1.answer), expected: good ? 'correct' : 'wrong', answerType: 'code', key: f1.answer });
-    const m = f2.material;
-    if (m && m.available) steps.push(smallStep(m, good));
+    steps.push({ asks: f2.text, kind: 'change', answer: good ? mine.line : mine.wrongLine, expected: good ? (mine.lineNumber === null ? 'unclear' : 'correct') : 'wrong', answerType: 'code', key: good ? `a specific line of their function and the change (the bug is on line ${mine.lineNumber === null ? '?' : mine.lineNumber})` : 'a line that is not where the bug is' });
   } else {
     steps.push({ asks: sh(f1, f1.answerKey), kind: 'smallLogic', answer: good ? LOGIC[q.function].right(f1.answerKey)[variant % 3] : wrongLogic(f1.answerKey, variant), expected: good ? 'correct' : 'wrong', answerType: 'logic', key: f1.answerKey });
-    const m = f2.material;
-    if (m && m.available) steps.push(smallStep(m, good));
+    if (f2 && f2.text) steps.push(codeStep(f2, null));
   }
   return steps;
 }
@@ -179,6 +173,26 @@ function pathsFor(plan, q, wanted) {
   wanted.forEach(({ kind, logicRight, variant, goodFollowUps, answer: fixed, label, lastStep }, n) => {
     const id = `${plan.githubUsername}/${fn}/${n + 1}`;
     const steps = [];
+    if (kind === 'dontKnow') {
+      // "I don't know" on the main question: no clarify, counted as not right (case 3 or 4); the first follow-up is "don't know" too, the rest is answered
+      const c = caseOf(q, false);
+      steps.push({ asks: shown(plan, q.text, q.answerKey, fn, 'logic'), answer: DONT_KNOW[variant % 2], expected: 'dont_know', answerType: 'logic', key: q.answerKey, case: c, next: nextAfterMain(q, c, plan).text || nextAfterMain(q, c, plan).note, note: 'no clarify question: it counts as not right' });
+      const rest = followUpSteps(q, c, goodFollowUps, variant, plan);
+      if (rest[0]) Object.assign(rest[0], { answer: DONT_KNOW[2 + (variant % 2)], expected: 'dont_know' });
+      rest.forEach((st) => steps.push(st));
+      out.push({ id, label: "don't know on the main question, then a don't know follow-up", case: c, unclear: false, extra: 'dontKnow', steps });
+      return;
+    }
+    if (kind === 'explained') {
+      // an explanation with no value: the reader finds no final value, the clarify question is asked, the step is labelled "explained, no value"
+      steps.push({ asks: shown(plan, q.text, q.answerKey, fn, 'logic'), answer: L.explained, expected: 'unclear', answerType: 'logic', key: q.answerKey, next: shown(plan, q.clarify, q.answerKey, fn, 'logic'), note: 'asked once, not counted as a follow-up', expectLabel: 'explained, no value' });
+      const exact = logicRight ? L.right(q.answerKey)[variant % 3] : L.wrong()[variant % 3];
+      const c = caseOf(q, logicRight);
+      steps.push({ asks: shown(plan, q.clarify, q.answerKey, fn, 'logic'), answer: exact, expected: logicRight ? 'correct' : 'wrong', answerType: 'logic', key: q.answerKey, case: c, next: nextAfterMain(q, c, plan).text || nextAfterMain(q, c, plan).note });
+      followUpSteps(q, c, goodFollowUps, variant, plan).forEach((st) => steps.push(st));
+      out.push({ id, label: `explained, no value, then ${logicRight ? 'right' : 'wrong'}`, case: c, unclear: false, extra: 'explained', steps });
+      return;
+    }
     if (kind === 'unclear') {
       const vague = L.unclear[variant % 2];
       steps.push({ asks: shown(plan, q.text, q.answerKey, fn, 'logic'), answer: vague, expected: 'unclear', answerType: 'logic', key: q.answerKey, next: shown(plan, q.clarify, q.answerKey, fn, 'logic'), note: 'asked once, not counted as a follow-up' });
@@ -235,6 +249,10 @@ function assign(plans) {
     // unclear: one that ends right and one that ends wrong, on the students with the least so far
     const few = byLoad(list);
     [0, 1].forEach((i) => { const { plan, q } = few[i] || few[0]; add(plan, q, { kind: 'unclear', logicRight: i === 0, variant: i, goodFollowUps: i === 1 }); });
+    // "I don't know" (two) and an explained answer with no value (two): on the students with the least so far, whatever case their code allows
+    const usable = (right) => byLoad(list.filter(({ q }) => q.cases[`case${caseOf(q, right)}`].available));
+    [0, 1].forEach((i) => { const first = usable(false)[0]; if (first) add(first.plan, first.q, { kind: 'dontKnow', variant: i, goodFollowUps: i === 0 }); });
+    [0, 1].forEach((i) => { const first = usable(i === 0)[0]; if (first) add(first.plan, first.q, { kind: 'explained', logicRight: i === 0, variant: i, goodFollowUps: i === 1 }); });
   }
   // the D1 paths come last, so the earlier paths stay as they were (the load of a student decides who gets them)
   for (const spec of D1_PATHS) {
@@ -252,7 +270,7 @@ function build(plans) {
   let simpleRight = true;
   for (const plan of plans) {
     if (plan.noPlan) continue;
-    const student = { student: plan.githubUsername, rotation: plan.form, status: plan.status, functions: [] };
+    const student = { student: plan.githubUsername, status: plan.status, functions: [] };
     for (const q of plan.questions) {
       if (q.kind === 'unaskable') continue;
       const key = `${plan.githubUsername}|${q.function}|${q.index}`;
@@ -269,8 +287,9 @@ function build(plans) {
 function coverage(students) {
   const table = {};
   for (const s of students) for (const f of s.functions) for (const p of f.paths) {
-    const row = table[f.function] || (table[f.function] = { 1: 0, 2: 0, 3: 0, 4: 0, unclear: 0, compile: 0, logicOnly: 0 });
-    if (p.unclear) row.unclear += 1;
+    const row = table[f.function] || (table[f.function] = { 1: 0, 2: 0, 3: 0, 4: 0, unclear: 0, dontKnow: 0, explained: 0, compile: 0, logicOnly: 0 });
+    if (p.extra) row[p.extra] += 1;
+    else if (p.unclear) row.unclear += 1;
     else if (p.case) row[p.case] += 1;
     else if (f.kind === 'logic') row.logicOnly += 1; else row.compile += 1;
   }
@@ -282,16 +301,16 @@ const cell = (text) => String(text === undefined || text === null ? '' : text).r
 function render(students) {
   const md = ['# A2 scripted answers (for a person to read; nothing here has been run)', '', 'Each path is one main answer and what follows it. "Expected check" is what the engine should decide about the answer. "Asks next" is the question the student should be given after it. Answers are typed the way a student might: a plain value, a sentence, a bit messy.', ''];
   const cov = coverage(students);
-  md.push('## Coverage: scripted paths per case and function', '', '| function | case 1 (logic right, code right) | case 2 (logic right, code wrong) | case 3 (logic wrong, code right) | case 4 (logic wrong, code wrong) | unclear answer | compile-error | logic only |', '|---|---|---|---|---|---|---|---|');
-  for (const [fn, r] of Object.entries(cov)) md.push(`| ${fn} | ${r[1]} | ${r[2]} | ${r[3]} | ${r[4]} | ${r.unclear} | ${r.compile} | ${r.logicOnly} |`);
+  md.push('## Coverage: scripted paths per case and function', '', '| function | case 1 (logic right, code right) | case 2 (logic right, code wrong) | case 3 (logic wrong, code right) | case 4 (logic wrong, code wrong) | unclear answer | don\'t know | explained, no value | compile-error | logic only |', '|---|---|---|---|---|---|---|---|---|---|---|');
+  for (const [fn, r] of Object.entries(cov)) md.push(`| ${fn} | ${r[1]} | ${r[2]} | ${r[3]} | ${r[4]} | ${r.unclear} | ${r.dontKnow} | ${r.explained} | ${r.compile} | ${r.logicOnly} |`);
   md.push('', 'A case that is missing for a function has no fake student whose code allows it (cases 1 and 3 need code that is right for that function; 2 and 4 code that is wrong).', '');
   for (const s of students) {
-    md.push(`## ${s.student} (rotation ${s.rotation}, status ${s.status})`, '');
+    md.push(`## ${s.student} (status ${s.status})`, '');
     for (const f of s.functions) {
       md.push(`### ${f.function}${f.replaces ? ` (replaces ${f.replaces})` : ''}: ${f.kind === 'logic' ? `their code is ${f.codeRight === true ? 'right' : f.codeRight === false ? 'wrong' : 'not checked'}` : f.kind}`, '');
       for (const p of f.paths) {
         md.push(`**Path ${p.id}: ${p.label}${p.case ? ` (case ${p.case})` : ''}**`, '', '| # | asked | typed answer | answer type | expected check | expected answer | asks next |', '|---|---|---|---|---|---|---|');
-        p.steps.forEach((st, i) => md.push(`| ${i + 1} | ${cell(st.asks)} | ${st.intent ? (st.intent === 'named-wrong' ? '(the run types "<expression> is <true value>x" for the expression the question asks about, e.g. "current is ax" when its true value is "a")' : `(intent: ${st.intent}. The run types ${st.intent === 'right' ? 'the true value' : 'a plausible wrong value'} of whatever the agent asks about)`) : cell(st.answer)} | ${st.answerType} | ${st.expected}${st.case ? ` (then case ${st.case})` : ''} | ${cell(st.key)} | ${cell(st.next || (p.steps[i + 1] ? p.steps[i + 1].asks : 'nothing: the interview moves to the next function'))} |`));
+        p.steps.forEach((st, i) => md.push(`| ${i + 1} | ${cell(st.asks)} | ${cell(st.answer)} | ${st.answerType} | ${st.expected === 'dont_know' ? "don't know" : st.expected}${st.expectLabel ? ` (label: ${st.expectLabel})` : ''}${st.case ? ` (then case ${st.case})` : ''} | ${cell(st.key)} | ${cell(st.next || (p.steps[i + 1] ? p.steps[i + 1].asks : 'nothing: the interview moves to the next function'))} |`));
         md.push('');
       }
     }
