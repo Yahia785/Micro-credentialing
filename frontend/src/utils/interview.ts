@@ -199,11 +199,23 @@ export function shortText(text: string, max = 80): string {
   return `${flat.slice(0, max - 1).trimEnd()}…`;
 }
 
-/** "Submitted on Mar 4, 2026, 3:12 PM EST (commit a1b2c3d)": the version of the code, in New York time. */
+/** "Submitted on Mar 4, 2026, 3:12 PM EST (commit a1b2c3d)": the version of the code, in New York time. A date problem never throws: the raw ISO date is shown instead. */
 export function codeVersionLabel(version: CodeVersion | null | undefined): string | null {
   if (!version) return null;
-  const date = new Date(version.date);
-  if (Number.isNaN(date.getTime())) return null;
-  const when = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', dateStyle: 'medium', timeStyle: 'short', timeZoneName: 'short' }).format(date);
+  let when = String(version.date);
+  try {
+    const formatted = new Intl.DateTimeFormat('en-US', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      timeZone: 'America/New_York',
+      timeZoneName: 'short',
+    }).format(new Date(version.date));
+    when = formatted;
+  } catch {
+    // keep the raw ISO date
+  }
   return `Submitted on ${when} (commit ${version.hash})`;
 }
