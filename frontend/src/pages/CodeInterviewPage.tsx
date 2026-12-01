@@ -35,7 +35,7 @@ const BEFORE_YOU_BEGIN = {
   items: [
     'In this session, an AI agent will ask you a few questions about code you already submitted. You type your answers. The session lasts up to 20 minutes.',
     'Your screen and webcam are recorded for the whole session. The recording is used only to check academic integrity and is deleted after review.',
-    'To continue, we need your permission to record your screen and webcam, with sound. Your browser will ask for this when you click Continue. Nothing is recorded until you press Start interview.',
+    'To start, we need your permission to record your screen and webcam. Your browser will ask for this when you click Start.',
     'This activity is optional. If you do not want to take part, you can close this page.',
   ],
 };
@@ -211,7 +211,7 @@ export function CodeInterviewPage() {
   const progress = progressLabel(chat);
 
   if (phase === 'gate') {
-    return <ProctoringInstructions problemTitle="Assignment 02" intro={BEFORE_YOU_BEGIN} startLabel="Continue" onProceed={granted} onCancel={leave} />;
+    return <ProctoringInstructions problemTitle="Code interview" intro={BEFORE_YOU_BEGIN} startLabel="Start" onProceed={granted} onCancel={leave} />;
   }
 
   if (phase === 'preparing' || phase === 'active') {
@@ -262,7 +262,7 @@ export function CodeInterviewPage() {
 
   return (
     <div className={styles.page}>
-      <PageHeader title="Assignment 02" subtitle="Code interview" />
+      <PageHeader title={phase === 'ready' ? 'Assignment 02' : 'Code interview'} subtitle={phase === 'ready' ? 'Code interview' : undefined} />
       {phase === 'loading' && (
         <p className={styles.muted} role="status">
           <Spinner size="sm" decorative /> Loading…
@@ -305,6 +305,13 @@ export function CodeInterviewPage() {
       )}
       {phase === 'ready' && found && (
         <Card headingLevel={2} title="Your code">
+          <div className={styles.leaveWarning} role="alert">
+            <svg className={styles.leaveWarningIcon} viewBox="0 0 24 24" width="32" height="32" aria-hidden="true" focusable="false">
+              <path d="M12 2 1 21h22L12 2Z" fill="currentColor" />
+              <path d="M12 9v6M12 17.5v1" stroke="var(--color-warning-subtle-bg)" strokeWidth="2" strokeLinecap="round" fill="none" />
+            </svg>
+            <p className={styles.leaveWarningText}>If you leave this page, your interview will be abandoned and you will lose your attempt.</p>
+          </div>
           <p className={styles.text}>
             This is the code you submitted. When you press Start interview, the recording and the {timeLimit ?? 20}-minute timer start. You cannot go back: leaving this page now ends your
             interview, and it cannot be taken again.

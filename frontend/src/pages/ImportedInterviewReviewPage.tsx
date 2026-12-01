@@ -5,7 +5,7 @@ import { CodePanel } from '../components/interview/CodePanel';
 import { InterviewRecordingCard } from '../components/interview/InterviewRecordingCard';
 import { Alert, Badge, Button, Card, PageHeader, Spinner } from '../components/ui';
 import type { BadgeVariant } from '../components/ui';
-import type { A2Question, A2Result, A2Step, AdminInterview } from '../types/interview';
+import type { A2Match, A2Question, A2Result, A2Step, A2TheirCode, AdminInterview } from '../types/interview';
 import { STATUS_LABELS, STATUS_VARIANTS, answerTimings, formatDateTime, formatTaken } from '../utils/interview';
 import type { AnswerTiming } from '../utils/interview';
 import styles from './ImportedInterviewReviewPage.module.css';
@@ -28,9 +28,15 @@ const STEP_NAMES: Record<string, string> = {
   whatIfState: 'What-if state on their code',
   predictBuggy: 'Predict on their buggy code',
   debug: 'Why does it give that?',
-  change: 'Which line would you change?',
+  change: 'What would you change?',
+  stepQuestion: 'Step question on the main input',
   smallLogic: 'Smaller logic question',
 };
+
+const MATCH_VARIANT: Record<A2Match, BadgeVariant> = { yes: 'success', no: 'danger', 'no value': 'neutral' };
+
+/** What their code gives, in words: the value, or that it crashed or timed out. */
+const theirCodeText = (theirCode: A2TheirCode) => (theirCode.status === 'ok' ? text(theirCode.output) : theirCode.status);
 
 const KIND_TEXT: Record<A2Step['kind'], string> = { logic: 'logic answer', code: 'code answer', compile: 'compile answer' };
 const SOURCE_TEXT: Record<string, string> = {
@@ -42,6 +48,25 @@ const SOURCE_TEXT: Record<string, string> = {
 };
 
 const text = (value: string | number | boolean | null | undefined) => (value === null || value === undefined || value === '' ? '–' : String(value));
+
+/** The two match flags of a value answer. Nothing for an answer that has none (an explanation, or an interview from before the flags). */
+function MatchFlags({ step }: { step: A2Step }) {
+  if (!step.matchesSpec && !step.matchesCode) return null;
+  return (
+    <div className={styles.muted}>
+      {step.matchesSpec && (
+        <>
+          Matches spec: <Badge variant={MATCH_VARIANT[step.matchesSpec]}>{step.matchesSpec}</Badge>{' '}
+        </>
+      )}
+      {step.matchesCode && (
+        <>
+          Matches their code: <Badge variant={MATCH_VARIANT[step.matchesCode]}>{step.matchesCode}</Badge>
+        </>
+      )}
+    </div>
+  );
+}
 
 /** "Case 2: right idea, buggy code", or what a function without follow-ups is. */
 function caseTitle(question: A2Question): string {
@@ -99,6 +124,11 @@ function PathTable({ question, timings }: { question: A2Question; timings: Map<s
             <td>
               {text(step.expected)}
               {step.expectedSource && <div className={styles.muted}>{SOURCE_TEXT[step.expectedSource] ?? step.expectedSource}</div>}
+              {step.theirCode && (
+                <div className={styles.muted}>
+                  Their code gives: <strong>{theirCodeText(step.theirCode)}</strong> on {step.theirCode.input}
+                </div>
+              )}
               {step.mismatch && (
                 <div className={styles.flag}>
                   {step.mismatch.kind === 'runtime_unavailable' ? 'The run could not be made: the plan’s answer was used.' : 'The run differs from the plan’s answer.'}
@@ -107,6 +137,7 @@ function PathTable({ question, timings }: { question: A2Question; timings: Map<s
             </td>
             <td>
               {text(step.studentAnswer)}
+              <MatchFlags step={step} />
               {step.studentAnswer !== null && step.studentAnswer !== undefined && (
                 <div className={styles.muted}>
                   {timing && timing.answeredAt ? (

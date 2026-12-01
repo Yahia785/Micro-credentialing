@@ -261,6 +261,19 @@ export interface AdminRawTurn {
 /** Interview-only (A2 pilot): the result of one answer. "partly" only for the case 2 questions. "don't know": the student said they do not know. */
 export type A2Result = 'right' | 'partly' | 'wrong' | 'unclear' | "don't know";
 
+/** Interview-only: does the value the student gave match the spec's answer, or what their code gives? "no value": no value could be read from the answer. */
+export type A2Match = 'yes' | 'no' | 'no value';
+
+/** Interview-only: what their code gives on a question's input, from the plan's run (nothing is run at review time). */
+export interface A2TheirCode {
+  input: string;
+  /** What it printed or returned; null when it crashed or timed out. */
+  output: string | null;
+  status: 'ok' | 'crashed' | 'timed out';
+  /** What the spec gives on the same input. */
+  spec?: string;
+}
+
 /** Interview-only: one question of a function's path, with the student's answer and how it was checked. */
 export interface A2Step {
   /** main: the logic question. clarify: "Can you give the exact result?". followUp1 and followUp2: the case's follow-ups. */
@@ -282,6 +295,12 @@ export interface A2Step {
   note?: string;
   /** What-if state: the expression the question asked about. */
   expression?: string;
+  /** The value answer equals the spec's answer for the input. Only on value questions (not "why" or "what would you change"), and only when the data exists. */
+  matchesSpec?: A2Match;
+  /** The value answer equals what their code gives for the input (for a what-if, the changed code). */
+  matchesCode?: A2Match;
+  /** What their code gives on this question's input. */
+  theirCode?: A2TheirCode;
   /** "explained, no value": the answer explains but the reader found no final value. */
   label?: string;
   /** Why this follow-up was not asked. */

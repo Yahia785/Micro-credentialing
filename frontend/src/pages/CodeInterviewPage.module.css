@@ -56,3 +56,28 @@
   margin: 0;
   font-size: var(--font-size-lg);
 }
+
+.leaveWarning {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--space-4);
+  background: var(--color-warning-subtle-bg);
+  color: var(--color-warning-text-on-subtle);
+  border: 3px solid var(--color-warning);
+  border-radius: var(--radius-md);
+}
+
+.leaveWarningIcon {
+  flex: none;
+  color: var(--color-warning);
+}
+
+.leaveWarningText {
+  margin: 0;
+  font-size: 1.375rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
