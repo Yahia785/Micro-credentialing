@@ -43,18 +43,19 @@ const none = (reason) => ({ available: false, reason });
 
 function reverseQuestion() {
   return mainQ('reverseList', 'To reverse {1, 2, 3, 4, 5} in place, how many swaps are needed?', '2', REV_MAIN, {
-    codeRight: false, codeRightChecked: 7, codeRightFailing: [REV_BAD.cmd],
+    codeRight: false, codeRightChecked: 7, codeRightFailing: [REV_BAD.cmd], codeComparable: false,
+    theirCode: { input: REV_MAIN.display, output: '[1, 2, 3, 4, 5]', status: 'ok', spec: '[5, 4, 3, 2, 1]' },
     cases: {
       case1: none('their code is wrong for this function (cases 2 and 4 apply)'),
       case2: {
         available: true,
         followUp1: { type: 'debug', input: REV_BAD, theirOutput: '[3, 5, 8]', specAnswer: '[8, 5, 3]', answerType: 'code', targeted: true, bug: 'v03', text: 'Your reverseList returns [3, 5, 8] for the vector {3, 5, 8}. Why does it give that instead of [8, 5, 3]?' },
-        followUp2: { type: 'change', text: 'Which line would you change, and how?', answerType: 'code' },
+        followUp2: { type: 'change', text: 'What would you change in your code so it gives the right answer? Explain in words. You do not need to write code.', answerType: 'code' },
       },
       case3: none('their code is wrong for this function (cases 2 and 4 apply)'),
       case4: {
         available: true,
-        followUp1: { type: 'smallLogic', input: { cmd: 'reverseList 1 2 3', display: 'the vector {1, 2, 3}' }, text: 'To reverse {1, 2, 3} in place, how many swaps are needed?', answerKey: '1', answerType: 'logic' },
+        followUp1: { type: 'stepQuestion', input: REV_MAIN, text: 'Start with the vector {1, 2, 3, 4, 5}. Swap the first and last values, then swap the second and second-to-last values. What does the list look like now?', answerKey: '[5, 4, 3, 2, 1]', answerType: 'logic', compare: 'value', theirCode: { input: REV_MAIN.display, output: '[1, 2, 3, 4, 5]', status: 'ok', spec: '[5, 4, 3, 2, 1]' } },
         followUp2: { type: 'predictBuggy', input: REV_BAD, text: 'What would the vector hold after your reverseList runs on the vector {3, 5, 8}? This question is about how your code behaves, not what the assignment asks for.', answer: '[3, 5, 8]', specAnswer: '[8, 5, 3]', answerType: 'code' },
       },
     },
@@ -63,7 +64,8 @@ function reverseQuestion() {
 
 function splitQuestion() {
   return mainQ('splitString', 'What does splitString return for ",a,,b" with delimiter \',\'?', '"", "a", "", "b"', SPLIT_MAIN, {
-    codeRight: true, codeRightChecked: 5, codeRightFailing: [],
+    codeRight: true, codeRightChecked: 5, codeRightFailing: [], codeComparable: true,
+    theirCode: { input: SPLIT_MAIN.display, output: '["", "a", "", "b"]', status: 'ok', spec: '["", "a", "", "b"]' },
     cases: {
       case1: {
         available: true,
@@ -83,7 +85,8 @@ function splitQuestion() {
 
 function crapsQuestion(over = {}) {
   return mainQ('playCraps', 'What does playCraps return for {2, 2, 3, 4}?', '1', CRAPS_MAIN, {
-    codeRight: true, codeRightChecked: 7, codeRightFailing: [],
+    codeRight: true, codeRightChecked: 7, codeRightFailing: [], codeComparable: true,
+    theirCode: { input: CRAPS_MAIN.display, output: '1', status: 'ok', spec: '1' },
     cases: {
       case1: {
         available: true,
@@ -106,7 +109,7 @@ function crapsQuestion(over = {}) {
 function formAPlan() {
   const questions = [reverseQuestion(), splitQuestion(), crapsQuestion()].map((q, i) => ({ ...q, index: i + 1 }));
   return {
-    version: 4, importId: IMPORT_ID, githubUsername: USERNAME, status: 'ok', notes: [], log: [], questions,
+    version: 5, importId: IMPORT_ID, githubUsername: USERNAME, status: 'ok', notes: [], log: [], questions,
     referenceAnswers: {},
   };
 }
@@ -115,7 +118,7 @@ function formAPlan() {
 function brokenPlan() {
   const noCode = (fn, text, key) => ({ ...mainQ(fn, text, key, { cmd: 'x', display: 'x' }, { codeRight: null, followUps: false, reason: 'no interview function compiles: logic question only' }), cases: null });
   return {
-    version: 4, importId: IMPORT_ID, githubUsername: USERNAME, status: 'nothing_compiles', notes: [], log: [],
+    version: 5, importId: IMPORT_ID, githubUsername: USERNAME, status: 'nothing_compiles', notes: [], log: [],
     questions: [
       { slot: 'reverseList', function: 'reverseList', kind: 'compileError', text: "Your reverseList doesn't compile. The compiler points to line 6. What is wrong on that line, and how would you fix it?", line: 6, answerKey: "expected ';' before '}' token", answerType: 'compile', cases: null, followUps: false, index: 1 },
       { ...noCode('splitString', 'What does splitString return for ",a,,b" with delimiter \',\'?', '"", "a", "", "b"'), index: 2 },

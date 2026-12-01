@@ -9,7 +9,7 @@
  *                   like their real counterparts). For dry runs and tests. Other programs print nothing.
  *
  * Both modes give the service the two functions it takes (runBatch and countRun). countRun is an in-memory counter with the product's limit
- * (30 agent runs per interview); the Run button's limits are not involved.
+ * (40 agent runs per interview); the Run button's limits are not involved.
  */
 const crypto = require('crypto');
 const fs = require('fs');

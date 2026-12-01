@@ -9,8 +9,12 @@
  *      codeRight null (no safe input ran) takes the case 4 path.
  *   3. Up to two follow-ups, exactly as the plan prepared them for that case. Each answer is checked by its kind and never gets a follow-up:
  *      code questions (what-if output, what-if state, predict on buggy code) against what their code does (the runtime result of the prepare
- *      step; the plan's answer when it could not be run), the smaller logic question (case 4) against the spec key, "why" and "which line"
- *      (case 2) judged by the checker model. Unclear follow-up answers get no clarify. Every code follow-up needs the student's own code.
+ *      step; the plan's answer when it could not be run), the step question (case 4: a mechanical step on the main question's input) against
+ *      the spec, "why" and "what would you change, in words" (case 2) judged by the checker model. Unclear follow-up answers get no clarify.
+ *      Every code follow-up needs the student's own code.
+ *   3b. Every value answer (the main question, the clarify, what-if output, what-if state, predict on buggy code, the step question) also gets
+ *      two flags, matchesSpec and matchesCode: does the value the student gave equal the spec's answer for the input, and what their code gives
+ *      for it. 'yes', 'no' or 'no value'. They are information for the review page; right or wrong is still decided as above.
  *   4. An answer that only says the student does not know ("I don't know", "not sure", "no idea") gets the verdict "don't know": no clarify
  *      question, it counts as not right for the routing, and "don't know" is its label. An answer with no value that explains (the reader finds
  *      no final value in more than a few words) keeps the clarify question and carries the label "explained, no value" on its step.
@@ -25,7 +29,7 @@ const engine = require('../agent/interview-engine');
 const splitV6 = require('../agent/split-agent-v6');
 const bedrock = require('../agent/bedrock-client');
 const planConfig = require('../a2/plan-config');
-const { checkValue, checkMainAnswer, judgeExplanation, VERDICT } = require('../a2/check');
+const { checkValue, checkMainAnswer, judgeExplanation, checkCraps, matchFlags, VERDICT } = require('../a2/check');
 const { ValidationError } = require('../utils/errors');
 
 const DONT_KNOW = 'dont_know';
@@ -104,7 +108,7 @@ const sumUsage = (...parts) => parts.reduce((total, u) => (u ? {
 
 /** The result words of the log: right, partly, wrong, unclear. */
 const RESULT = Object.freeze({ [VERDICT.CORRECT]: 'right', [VERDICT.PARTLY]: 'partly', [VERDICT.WRONG]: 'wrong', [VERDICT.UNCLEAR]: 'unclear', [DONT_KNOW]: "don't know" });
-const SHORT = Object.freeze({ whatIf: 'what-if', whatIfState: 'what-if state', predictBuggy: 'predict', debug: 'why', change: 'line', smallLogic: 'small logic' });
+const SHORT = Object.freeze({ whatIf: 'what-if', whatIfState: 'what-if state', predictBuggy: 'predict', debug: 'why', change: 'change', stepQuestion: 'step' });
 
 const DONT_KNOW_PHRASE = /\b(?:i\s*(?:do\s*not|don'?t|dont)\s*know|(?:do\s*not|don'?t|dont)\s*know|no\s*(?:idea|clue)|(?:i\s*am|i'?m|im)?\s*not\s*(?:really\s*)?(?:sure|certain)|(?:i\s*am|i'?m|im)\s*unsure|unsure|dunno)\b/i;
 const MAX_DONT_KNOW_WORDS = 8;
@@ -161,15 +165,45 @@ const written = (result) => ({
 async function checkStep({ step, q, entry, code, converseFn, modelId, theirOutputOf }) {
   const answer = step.studentAnswer;
   if (step.kind === 'compile') return checkMainAnswer({ q, truth: null, answer, converseFn, modelId, code });
-  if (step.type === 'logic' || step.type === 'smallLogic') return checkValue({ kind: 'predict', expected: step.expected, question: step.type === 'logic' ? q.text : step.text, answer, converseFn, modelId });
+  if (step.type === 'logic') return checkValue({ kind: 'predict', expected: step.expected, question: q.text, answer, converseFn, modelId });
+  if (step.type === 'stepQuestion') {
+    if (step.compare === 'craps') return checkCraps({ expected: step.answerParts, answer });
+    return checkValue({ kind: 'predict', expected: step.expected, question: step.text, answer, converseFn, modelId });
+  }
   if (step.type === 'debug' || step.type === 'change') {
     const earlier = step.type === 'change' ? ((entry.path.find((s) => s.type === 'debug') || {}).studentAnswer || null) : null;
     return judgeExplanation({
-      mode: step.type === 'change' ? 'line' : 'why', question: step.text, code, input: step.input, theirOutput: theirOutputOf(step), specAnswer: step.specAnswer, earlier, answer, converseFn, modelId,
+      mode: step.type === 'change' ? 'fix' : 'why', question: step.text, code, input: step.input, theirOutput: theirOutputOf(step), specAnswer: step.specAnswer, earlier, answer, converseFn, modelId,
     });
   }
   // what-if output, what-if state and predict on buggy code: a value (for a what-if, "it stays the same" means the value before the change)
   return checkValue({ kind: 'predict', expected: step.expected, question: step.text, answer, converseFn, modelId, before: step.before === undefined ? null : step.before, asked: [step.expression].filter(Boolean) });
+}
+
+const VALUE_STEPS = new Set(['logic', 'whatIf', 'whatIfState', 'predictBuggy', 'stepQuestion']);
+const codeValueOf = (theirCode) => (theirCode && theirCode.status === 'ok' && theirCode.output !== null && theirCode.output !== undefined ? String(theirCode.output) : null);
+
+/**
+ * The two match flags of a value answer ({ matchesSpec, matchesCode }, each 'yes' | 'no' | 'no value'; a flag with nothing to compare with is left
+ * out), or {} for an answer that is not a value (a compile error, an explanation). The spec's answer and their code's result come from the plan.
+ */
+async function flagsOf({ step, q, checked, converseFn, modelId }) {
+  if (step.kind === 'compile' || !VALUE_STEPS.has(step.type)) return { flags: {} };
+  if (step.type === 'stepQuestion' && step.compare === 'craps') {
+    const said = checked.verdict === DONT_KNOW || checked.verdict === VERDICT.UNCLEAR ? 'no value' : checked.verdict === VERDICT.CORRECT ? 'yes' : 'no';
+    return { flags: { matchesSpec: said } };
+  }
+  const targets = {
+    logic: { spec: step.expected, code: q.codeComparable === false ? null : codeValueOf(q.theirCode) },
+    whatIf: { spec: step.specAnswer, code: step.expected },
+    predictBuggy: { spec: step.specAnswer, code: step.expected },
+    whatIfState: { spec: null, code: step.expected },
+    stepQuestion: { spec: step.expected, code: null },
+  }[step.type];
+  return matchFlags({
+    answer: step.studentAnswer, checked, targets, question: step.type === 'logic' ? q.text : step.text, converseFn, modelId,
+    before: step.before === undefined ? null : step.before, asked: [step.expression].filter(Boolean),
+  });
 }
 
 /**
@@ -197,6 +231,9 @@ async function answerStep({ meta, turns, answer, code, converseFn = bedrock.conv
     : await checkStep({ step, q, entry, code, converseFn, modelId: models.checker, theirOutputOf });
   usage = sumUsage(usage, checked.usage);
   Object.assign(step, written(checked));
+  const matched = await flagsOf({ step, q, checked, converseFn, modelId: models.checker });
+  Object.assign(step, matched.flags);
+  usage = sumUsage(usage, matched.usage);
   // the reader found no final value in an answer that explains: the clarify question stays as it is, the step says what happened
   if (checked.extraction && checked.decidedBy === 'extracted' && checked.extraction.value === null && wordsOf(step.studentAnswer).length > MAX_DONT_KNOW_WORDS / 2) step.label = EXPLAINED_NO_VALUE;
 
@@ -233,26 +270,32 @@ async function answerStep({ meta, turns, answer, code, converseFn = bedrock.conv
         const fromRun = truth && truth.answer !== undefined && truth.answer !== null;
         return { expected: fromRun ? truth.answer : f.answer, expectedSource: fromRun && truth.source === 'runtime' ? 'code' : 'code (plan)', ...(truth && truth.mismatch ? { mismatch: truth.mismatch } : {}), ...(!truth ? { mismatch: { kind: 'runtime_unavailable', plan: f.answer, runtime: null } } : {}) };
       };
+      const withCode = f.theirCode ? { theirCode: f.theirCode } : {};
       if (f.type === 'whatIf' || f.type === 'whatIfState' || f.type === 'predictBuggy') {
         const before = f.type === 'whatIf' ? f.theirOutputBeforeTheChange : f.type === 'whatIfState' ? f.valueBeforeTheChange : undefined;
         return askStep({
           ...base, kind: 'code', text: f.text, ...codeExpected(), ...(before !== undefined && before !== null && { before }), ...(f.type === 'whatIfState' && { expression: f.expression }),
+          ...(f.specAnswer !== undefined && f.specAnswer !== null && { specAnswer: f.specAnswer }), ...withCode,
         }, `case ${entry.case}: asked follow-up ${k} (${f.type})`);
       }
-      if (f.type === 'smallLogic') return askStep({ ...base, kind: 'logic', text: f.text, expected: f.answerKey, expectedSource: 'spec' }, `case ${entry.case}: asked follow-up ${k} (smaller logic question)`);
+      if (f.type === 'stepQuestion') {
+        return askStep({
+          ...base, kind: 'logic', text: f.text, expected: f.answerKey, expectedSource: 'spec', compare: f.compare || 'value', ...(f.answerParts && { answerParts: f.answerParts }), ...withCode,
+        }, `case ${entry.case}: asked follow-up ${k} (step question)`);
+      }
       if (f.type === 'debug') {
         const output = truth && truth.answer !== undefined && truth.answer !== null ? truth.answer : f.theirOutput;
         return askStep({
           ...base, kind: 'code', text: f.text, expected: `the cause of the difference between ${output} and ${f.specAnswer}`, expectedSource: 'model',
-          input: f.input.display, theirOutput: output, specAnswer: f.specAnswer, ...(truth && truth.mismatch ? { mismatch: truth.mismatch } : {}),
+          input: f.input.display, theirOutput: output, specAnswer: f.specAnswer, ...withCode, ...(truth && truth.mismatch ? { mismatch: truth.mismatch } : {}),
         }, 'case 2: asked follow-up 1 (why)');
       }
       if (f.type === 'change') {
         const why = entry.path.find((s) => s.type === 'debug') || {};
         return askStep({
-          ...base, kind: 'code', text: f.text, expected: 'a line of their function and a change that makes it give the spec answer', expectedSource: 'model',
+          ...base, kind: 'code', text: f.text, expected: 'a change to their function, explained in words, that makes it give the spec answer', expectedSource: 'model',
           input: why.input, theirOutput: why.theirOutput, specAnswer: why.specAnswer,
-        }, 'case 2: asked follow-up 2 (which line)');
+        }, 'case 2: asked follow-up 2 (what would you change)');
       }
     }
     return finish(`case ${entry.case}: no more follow-ups`);
@@ -263,7 +306,7 @@ async function answerStep({ meta, turns, answer, code, converseFn = bedrock.conv
     if (!entry.hasFollowUps) return finish(step.kind === 'compile' ? 'compile-error question answered' : 'logic-only question answered (no code to ask about)');
     if (checked.verdict === VERDICT.UNCLEAR && step.step === 'main') {
       entry.clarified = true;
-      return askStep({ step: 'clarify', kind: 'logic', type: 'logic', text: q.clarify, expected: q.answerKey, expectedSource: 'spec', studentAnswer: null, result: null }, 'check: unclear; asked to give the exact result (not a follow-up)', { clarify: true });
+      return askStep({ step: 'clarify', kind: 'logic', type: 'logic', text: q.clarify, expected: q.answerKey, expectedSource: 'spec', ...(q.theirCode ? { theirCode: q.theirCode } : {}), studentAnswer: null, result: null }, 'check: unclear; asked to give the exact result (not a follow-up)', { clarify: true });
     }
     entry.logicRight = checked.verdict === VERDICT.CORRECT;
     entry.case = routeCase(entry.codeRight, entry.logicRight);

@@ -68,7 +68,7 @@ describe('who can see the assessment', () => {
 describe('the username lookup', () => {
   it('matches a username in any case, with spaces around it (the index holds it lowercase)', async () => {
     const real = jest.requireActual('../a2/imported-store');
-    const send = jest.fn(async () => ({ Items: [{ importId: IMPORT_ID, status: 'ok', plan: { version: 4 } }] }));
+    const send = jest.fn(async () => ({ Items: [{ importId: IMPORT_ID, status: 'ok', plan: { version: 5 } }] }));
     const ddb = { client: { send }, QueryCommand: function QueryCommand(input) { this.input = input; } };
     const found = await real.findByUsername('  Alice-Dev ', { ddb });
     expect(send.mock.calls[0][0].input).toMatchObject({ IndexName: 'GithubUsernameIndex', ExpressionAttributeValues: { ':u': 'alice-dev' } });

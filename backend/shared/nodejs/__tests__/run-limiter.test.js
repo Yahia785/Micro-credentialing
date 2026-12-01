@@ -1,4 +1,4 @@
-// Usage limits for Run: 10 per minute and 150 per assessment per student, agent runs counted separately (30 per interview).
+// Usage limits for Run: 10 per minute and 150 per assessment per student, agent runs counted separately (40 per interview).
 // The counter table is replaced by an in-memory fake that behaves like the real transaction: check and add 1 in one step,
 // all counters or none.
 jest.mock('../utils/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
@@ -108,8 +108,8 @@ describe('the increment is atomic', () => {
 });
 
 describe('agent runs', () => {
-  it('have their own counter per interview (default 30) and do not use the student run limits', async () => {
-    for (let i = 0; i < 30; i++) await checkAndCountAgentRun({ userId: 'u1', interviewId: 'i1' });
+  it('have their own counter per interview (default 40) and do not use the student run limits', async () => {
+    for (let i = 0; i < 40; i++) await checkAndCountAgentRun({ userId: 'u1', interviewId: 'i1' });
     const error = await checkAndCountAgentRun({ userId: 'u1', interviewId: 'i1' }).catch(e => e);
     expect(error).toBeInstanceOf(RateLimitError);
     expect(error.statusCode).toBe(429);

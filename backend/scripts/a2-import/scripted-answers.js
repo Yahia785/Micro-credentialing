@@ -109,12 +109,20 @@ function codeFormats(answer) {
   }
   return [a, `It gives ${a}`, a.replace(/[\[\]{}]/g, '').replace(/,\s*/g, ' ')];
 }
-/** A wrong answer to a smaller logic question: the key made different (a number one more; a list without its empty pieces). */
-function wrongLogic(key, variant) {
-  const k = String(key);
-  const wrong = /^-?\d+$/.test(k.trim()) ? String(Number(k) + 1) : (k.match(/"([^"]+)"/g) || []).join(', ') || 'nothing';
-  return variant % 3 === 1 ? `I think it is ${wrong}` : wrong;
-}
+
+/** The step question of case 4 (right answers in three formats, a wrong one) per function; `key` is the plan's answer key. */
+const STEP = {
+  reverseList: { right: (key) => codeFormats(key), wrong: (key) => codeFormats(bigger(key))[0] },
+  splitString: {
+    right: (key) => [key, `The pieces so far are ${key}`, `[ ${key.replace(/", "/g, '" , "')} ]`],
+    wrong: (key, variant) => { const wrong = (key.match(/"([^"]+)"/g) || []).join(', ') || 'nothing'; return variant % 3 === 1 ? `I think it is ${wrong}` : wrong; },
+  },
+  playCraps: {
+    right: (key) => { const [sum, outcome] = key.split(', '); return [key, `The sum is ${sum} and it sets a ${outcome === 'point' ? 'point' : outcome}`, `${sum}, ${outcome === 'point' ? 'the game goes on, it sets a point' : outcome}`]; },
+    wrong: (key, variant) => { const [sum] = key.split(', '); return variant % 3 === 1 ? `The sum is ${Number(sum) + 1} and it sets a point` : `${sum}, the player wins`; },
+  },
+  mode: { right: (key) => [key, `${key} times`, `it's ${key}`], wrong: (key) => String(Number(key) + 1) },
+};
 const wrongCode = (answer) => codeFormats(bigger(answer))[0];
 
 // ---- the scripted paths ------------------------------------------------------------------------------------------------------------
@@ -126,7 +134,7 @@ function nextAfterMain(q, c, plan) {
   const co = q.cases[`case${c}`];
   if (!co || !co.available) return { text: null, note: `case ${c} is not prepared for this student` };
   const f = co.followUp1;
-  return { text: f.text ? shown(plan, f.text, f.type === 'smallLogic' ? f.answerKey : f.answer, q.function, f.type) : null, note: f.unavailable ? `not available: ${f.unavailable}` : null, f };
+  return { text: f.text ? shown(plan, f.text, f.type === 'stepQuestion' ? f.answerKey : f.answer, q.function, f.type) : null, note: f.unavailable ? `not available: ${f.unavailable}` : null, f };
 }
 
 /** The follow-up steps of one case, each with a right (`good`) or wrong answer. */
@@ -157,9 +165,9 @@ function followUpSteps(q, c, good, variant, plan) {
     // the right answers name the real cause and the real line and change of THEIR code (lib/right-answers.js); the wrong ones are plainly wrong
     const mine = caseTwoAnswers({ bug: bug(f1), code: codeOf(plan), fn: q.function, description: why });
     steps.push({ asks: f1.text, kind: 'debug', answer: good ? mine.why : 'I think the compiler or the test is wrong, my code looks fine', expected: good ? 'correct' : 'wrong', answerType: 'code', key: `explains why their code gives ${f1.theirOutput} (the bug${why ? `: ${why}` : ''})` });
-    steps.push({ asks: f2.text, kind: 'change', answer: good ? mine.line : mine.wrongLine, expected: good ? (mine.lineNumber === null ? 'unclear' : 'correct') : 'wrong', answerType: 'code', key: good ? `a specific line of their function and the change (the bug is on line ${mine.lineNumber === null ? '?' : mine.lineNumber})` : 'a line that is not where the bug is' });
+    steps.push({ asks: f2.text, kind: 'change', answer: good ? mine.change : mine.wrongChange, expected: good ? 'correct' : 'wrong', answerType: 'code', key: good ? `a change, in words, that fixes the bug${mine.lineNumber === null ? '' : ` (the bug is on line ${mine.lineNumber})`}` : 'a change that does not fix the bug' });
   } else {
-    steps.push({ asks: sh(f1, f1.answerKey), kind: 'smallLogic', answer: good ? LOGIC[q.function].right(f1.answerKey)[variant % 3] : wrongLogic(f1.answerKey, variant), expected: good ? 'correct' : 'wrong', answerType: 'logic', key: f1.answerKey });
+    if (f1 && f1.text) steps.push({ asks: sh(f1, f1.answerKey), kind: 'stepQuestion', answer: good ? STEP[q.function].right(f1.answerKey)[variant % 3] : STEP[q.function].wrong(f1.answerKey, variant), expected: good ? 'correct' : 'wrong', answerType: 'logic', key: f1.answerKey });
     if (f2 && f2.text) steps.push(codeStep(f2, null));
   }
   return steps;

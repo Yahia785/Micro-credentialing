@@ -1,4 +1,4 @@
-// The rules that decide WHICH question each student gets (pure functions; no runs). Plan version 4, the case design:
+// The rules that decide WHICH question each student gets (pure functions; no runs). Plan version 5, the case design:
 //   - the MAIN question of a function is a logic question, the same for every student (questions.json functions[fn].main)
 //   - mode replaces a function ONLY when that function is completely missing (no definition) and takes its place
 //   - a function that exists but does not compile gets a compile-error question instead of its logic question (no follow-ups)
@@ -74,7 +74,6 @@ function renderQuestion(questions, kind, v) {
   const f = v.function ? questions.functions[v.function] : null;
   switch (kind) {
     case 'main': return f.main.question;
-    case 'small': return f.small.question;
     case 'predictBuggy': return `${fill(f.predict.question, { input: v.display })} ${questions.caseTemplates.predictBuggy}`;
     case 'whatIfState': return fill(questions.caseTemplates.whatIfState, { line: v.line, function: v.function, oldLine: v.oldLine, newLine: v.newLine, breakpoint: v.breakpoint, input: v.display, kth: ordinal(v.k), expression: v.expression });
     case 'whatIf': return fill(questions.caseTemplates.whatIf, { line: v.line, function: v.function, oldLine: v.oldLine, newLine: v.newLine, tail: fill(f.whatIfTail, { input: v.display }) });

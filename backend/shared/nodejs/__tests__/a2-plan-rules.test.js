@@ -11,6 +11,7 @@ const { questionInputs } = require(`${lib}/reference`);
 const { candidateInputs } = require(`${lib}/inputs`);
 const { candidateEdits, findChanges } = require(`${lib}/what-if`);
 const { stateCandidates } = require(`${lib}/state-vars`);
+const { stepQuestion } = require(`${lib}/step-question`);
 const { findState, valueOf } = require(`${lib}/what-if-state`);
 const { planForRecord } = require('../../../scripts/a2-import/plan');
 const { keyFrom } = require('../../../scripts/eval/a2/compute-keys');
@@ -46,9 +47,12 @@ function setOutput(record, cmd, output, extra = {}) {
   return record;
 }
 
-describe('questions.json, version 4', () => {
-  test('is version 4, without the M4 forms and fixed follow-ups, with the new templates and the edge inputs of the what-if questions', () => {
-    expect(questions.version).toBe(4);
+describe('questions.json, version 5', () => {
+  test('is version 5, without the M4 forms, fixed follow-ups and smaller logic questions, with the new templates and the edge inputs of the what-if questions', () => {
+    expect(questions.version).toBe(5);
+    FNS.forEach((fn) => { expect(questions.functions[fn]).not.toHaveProperty('small'); expect(questions.functions[fn].step.question).toEqual(expect.any(String)); });
+    expect(questions.functions.reverseList.main.codeComparable).toBe(false);
+    expect(questions.caseTemplates.change).toBe('What would you change in your code so it gives the right answer? Explain in words. You do not need to write code.');
     expect(questions).not.toHaveProperty('forms');
     expect(questions).not.toHaveProperty('fixedFollowUps');
     expect(questions.replaced).toContain('Nov 23');
@@ -77,12 +81,34 @@ describe('the main questions and their keys', () => {
     expect(f.mode.main.key).toBe('2');
   });
 
-  test('the smaller logic questions and their keys (case 4)', () => {
-    const f = questions.functions;
-    expect([f.reverseList.small.question, f.reverseList.small.key]).toEqual(['To reverse {1, 2, 3} in place, how many swaps are needed?', '1']);
-    expect([f.splitString.small.question, f.splitString.small.key]).toEqual(['What does splitString return for ",a" with delimiter \',\'?', '"", "a"']);
-    expect([f.playCraps.small.question, f.playCraps.small.key]).toEqual(['What does playCraps return for {3, 4}?', '0']);
-    expect([f.mode.small.question, f.mode.small.key]).toEqual(['What is the mode of {2, 5, 2}?', '2']);
+  test('the step questions of case 4 and their keys (worked out from the main input, not from anyone\'s code)', () => {
+    const got = (fn) => { const s = stepQuestion(questions, fn); return [s.text, s.answerKey, s.compare]; };
+    expect(got('reverseList')).toEqual(['Start with the vector {1, 2, 3, 4, 5}. Swap the first and last values, then swap the second and second-to-last values. What does the list look like now?', '[5, 4, 3, 2, 1]', 'value']);
+    expect(got('splitString')).toEqual(['Reading the string ",a,,b" with delimiter \',\' from left to right, a new piece ends at each delimiter. Which pieces have you found when you reach the second delimiter?', '"", "a"', 'value']);
+    expect(got('playCraps')).toEqual(['For the dice values {2, 2, 3, 4}, what is the sum of the first two dice, and does that end the game, or set a point?', '4, point', 'craps']);
+    expect(got('mode')).toEqual(['For the numbers {5, 2, 5, 2, 9}, how many times does the most frequent value appear?', '2', 'value']);
+    expect(stepQuestion(questions, 'playCraps').answerParts).toEqual({ sum: 4, outcome: 'point' });
+  });
+
+  test('the step question follows the input: only the swaps that exist, the delimiter count that reaches an empty piece, win / lose / point, the highest count', () => {
+    const only = (fn, cmd, display = 'x') => stepQuestion({ functions: { [fn]: { main: { input: { cmd, display } }, step: questions.functions[fn].step } } }, fn);
+    expect(only('reverseList', 'reverseList 1 2 3')).toMatchObject({ ok: true, answerKey: '[3, 2, 1]' });
+    expect(only('reverseList', 'reverseList 1 2 3').text).not.toContain('second-to-last');
+    expect(only('reverseList', 'reverseList 1 2').answerKey).toBe('[2, 1]');
+    expect(only('reverseList', 'reverseList 1 2 3 4 5 6').answerKey).toBe('[6, 5, 3, 4, 2, 1]');
+    expect(only('reverseList', 'reverseList 7')).toMatchObject({ ok: false, reason: expect.stringContaining('too short') });
+    expect(only('splitString', 'splitString , a,b,,c')).toMatchObject({ answerKey: '"a", "b", ""' });
+    expect(only('splitString', 'splitString , a,b,,c').text).toContain('third delimiter');
+    expect(only('splitString', 'splitString , a,b,c').answerKey).toBe('"a", "b"');
+    expect(only('splitString', 'splitString , abc').ok).toBe(false);
+    expect(only('playCraps', 'playCraps 5 6').answerKey).toBe('11, win');
+    expect(only('playCraps', 'playCraps 1 1').answerKey).toBe('2, lose');
+    expect(only('playCraps', 'playCraps 3 4 1 1').answerKey).toBe('7, win');
+    expect(only('playCraps', 'playCraps 6').ok).toBe(false);
+    // an invalid die anywhere in the input makes the spec answer -1: no step question
+    for (const cmd of ['playCraps 2 2 1 7', 'playCraps 0 3', 'playCraps 2 2 3 4 9 1']) expect(only('playCraps', cmd)).toMatchObject({ ok: false, reason: expect.stringContaining('not a die') });
+    expect(only('mode', 'mode 9 2 9 4').answerKey).toBe('2');
+    expect(only('mode', 'mode 3 1 3 1 3').answerKey).toBe('3');
   });
 
   test('keyFrom: the swap count for reverseList, the list without brackets for splitString, the output for the others', () => {
@@ -103,7 +129,7 @@ describe('the main questions and their keys', () => {
     const t = meta.interview.reverseList.tracing;
     const trace = harness.buildTraceProgram({ header: officialHeader, studentSource: code, driver, pauseLine: t.pauseLine, variables: t.variables });
     for (const fn of FNS) {
-      for (const which of ['main', 'small']) {
+      for (const which of ['main']) {
         const { input, spec, key } = questions.functions[fn][which];
         const [run] = await runBatch([{ source: plain.source, stdin: input.cmd, timeLimitMs: 5000 }]);
         expect(run.stdout.trim()).toBe(spec);
@@ -179,11 +205,10 @@ describe('decideSlots', () => {
 });
 
 describe('the question texts', () => {
-  test('main, small, debug, change, what-if output, what-if state, predict on buggy code and compile errors, exactly as the student sees them', () => {
+  test('main, debug, change, what-if output, what-if state, predict on buggy code and compile errors, exactly as the student sees them', () => {
     expect(renderQuestion(questions, 'main', { function: 'playCraps' })).toBe('What does playCraps return for {2, 2, 3, 4}?');
-    expect(renderQuestion(questions, 'small', { function: 'reverseList' })).toBe('To reverse {1, 2, 3} in place, how many swaps are needed?');
     expect(renderQuestion(questions, 'debug', { function: 'reverseList', output: '[3, 5, 8]', display: 'the vector {3, 5, 8}', spec: '[8, 5, 3]' })).toBe('Your reverseList returns [3, 5, 8] for the vector {3, 5, 8}. Why does it give that instead of [8, 5, 3]?');
-    expect(renderQuestion(questions, 'change', {})).toBe('Which line would you change, and how?');
+    expect(renderQuestion(questions, 'change', {})).toBe('What would you change in your code so it gives the right answer? Explain in words. You do not need to write code.');
     expect(renderQuestion(questions, 'whatIf', { function: 'reverseList', line: 5, oldLine: 'int right = n - 1;', newLine: 'int right = n - 2;', display: 'the vector {1, 2, 3}' }))
       .toBe('Suppose line 5 of your reverseList were changed from `int right = n - 1;` to `int right = n - 2;`. With that change, what would the vector hold after your reverseList runs on the vector {1, 2, 3}?');
     expect(renderQuestion(questions, 'whatIfState', { function: 'splitString', line: 15, oldLine: 'start = pos + 1;', newLine: 'start = pos + 2;', breakpoint: 14, display: 'the string "a,b,c" with delimiter \',\'', k: 2, expression: 'start' }))
@@ -235,7 +260,7 @@ describe('codeRight', () => {
     expect(plan.questions[0].cases.case1.available).toBe(false);
     expect(plan.questions[0].cases.case3.available).toBe(false);
     expect(plan.questions[0].cases.case2.available).toBe(false); // no safe input shows a difference
-    expect(plan.questions[0].cases.case4.available).toBe(true); // the smaller logic question needs no run
+    expect(plan.questions[0].cases.case4.available).toBe(true); // the step question needs no run
   });
 });
 
@@ -340,7 +365,7 @@ describe('case 2: logic right, their code wrong', () => {
     expect(c2.available).toBe(true);
     expect(c2.followUp1).toMatchObject({ type: 'debug', theirOutput: '[3, 5, 8]', specAnswer: '[8, 5, 3]', targeted: true, bug: 'v03', answerType: 'code' });
     expect(c2.followUp1.text).toBe('Your reverseList returns [3, 5, 8] for the vector {3, 5, 8}. Why does it give that instead of [8, 5, 3]?');
-    expect(c2.followUp2).toMatchObject({ type: 'change', text: 'Which line would you change, and how?' });
+    expect(c2.followUp2).toMatchObject({ type: 'change', text: 'What would you change in your code so it gives the right answer? Explain in words. You do not need to write code.' });
     // cases 1 and 3 are not possible for this function
     expect(plan.questions[0].cases.case1.available).toBe(false);
     expect(plan.questions[0].cases.case3.available).toBe(false);
@@ -380,11 +405,14 @@ describe('case 3: logic wrong, their code right', () => {
 describe('case 4: logic wrong, their code wrong', () => {
   const wrongSplit = () => setOutput(okRecord(), 'splitString , a,b,c', '["a", "b"]');
 
-  test('follow-up 1 is the smaller logic question with its key from the reference; follow-up 2 asks what THEIR code returns where it differs from the spec', async () => {
+  test('follow-up 1 is the step question on the main input with its key worked out from the spec (the same for any code); follow-up 2 asks what THEIR code returns where it differs from the spec', async () => {
     const plan = await build({ record: wrongSplit(), code: V01 });
     const c4 = plan.questions[1].cases.case4;
     expect(c4.available).toBe(true);
-    expect(c4.followUp1).toMatchObject({ type: 'smallLogic', text: 'What does splitString return for ",a" with delimiter \',\'?', answerKey: '"", "a"', answerType: 'logic' });
+    expect(c4.followUp1).toMatchObject({ type: 'stepQuestion', text: 'Reading the string ",a,,b" with delimiter \',\' from left to right, a new piece ends at each delimiter. Which pieces have you found when you reach the second delimiter?', answerKey: '"", "a"', answerType: 'logic', compare: 'value', input: { cmd: 'splitString , ,a,,b' }, theirCode: { status: 'ok', output: '["", "a", "", "b"]', spec: '["", "a", "", "b"]' } });
+    const other = await build({ record: setOutput(okRecord(), 'reverseList 3 5 8', '[3, 5, 8]'), code: V03 });
+    expect(other.questions[0].cases.case4.followUp1).toMatchObject({ type: 'stepQuestion', answerKey: '[5, 4, 3, 2, 1]', compare: 'value' });
+    expect(plan.questions.map((q) => q.cases.case4.followUp1 && q.cases.case4.followUp1.type).filter(Boolean).every((type) => type !== 'smallLogic')).toBe(true);
     expect(c4.followUp2).toMatchObject({ type: 'predictBuggy', answer: '["a", "b"]', specAnswer: '["a", "b", "c"]', answerType: 'code', input: { cmd: 'splitString , a,b,c' } });
     expect(c4.followUp2.text).toBe('What does your splitString return for the string "a,b,c" with delimiter \',\'? This question is about how your code behaves, not what the assignment asks for.');
     expect(plan.questions[1].cases.case3.available).toBe(false);
@@ -404,6 +432,57 @@ describe('case 4: logic wrong, their code wrong', () => {
     const plan = await build({ record });
     expect(plan.questions[0].cases.case4.followUp2).toMatchObject({ type: 'predictBuggy', needsManual: true, unavailable: expect.stringContaining('no safe input was run') });
     expect(plan.log.join(' ')).toContain('reverseList: case 4 follow-up 2 (predictBuggy) needs manual');
+  });
+});
+
+describe('case 4 when the main input of playCraps has an invalid die', () => {
+  test('there is no step question: follow-up 1 needs manual, follow-up 2 is still prepared', async () => {
+    const patched = JSON.parse(JSON.stringify(questions));
+    patched.functions.playCraps.main.input = { cmd: 'playCraps 2 2 1 7', display: 'the dice values {2, 2, 1, 7}' };
+    const record = setOutput(okRecord(), 'playCraps 5 6', '1');
+    const plan = await build({ record, assets: { officialHeader, driver, questions: patched } });
+    const c4 = plan.questions[2].cases.case4;
+    expect(c4.followUp1).toMatchObject({ type: 'stepQuestion', needsManual: true, unavailable: expect.stringContaining('not a die') });
+    expect(c4.followUp2).toMatchObject({ type: 'predictBuggy', answer: '1' });
+    expect(plan.log.join(' ')).toContain('playCraps: case 4 follow-up 1 (stepQuestion) needs manual');
+  });
+});
+
+describe('what their code gives, stored with every question that has an input', () => {
+  test('the main question carries the output of their code on the main input and the spec answer, and says when the answer is not comparable with it', async () => {
+    const plan = await build();
+    expect(plan.questions[0]).toMatchObject({ codeComparable: false, theirCode: { input: 'the vector {1, 2, 3, 4, 5}', output: '[5, 4, 3, 2, 1]', status: 'ok', spec: '[5, 4, 3, 2, 1]' } });
+    expect(plan.questions[1]).toMatchObject({ codeComparable: true, theirCode: { output: '["", "a", "", "b"]', status: 'ok', spec: '["", "a", "", "b"]' } });
+    expect(plan.questions[2]).toMatchObject({ codeComparable: true, theirCode: { output: '1', spec: '1' } });
+  });
+
+  test('every follow-up with an input carries their code\'s result on it; what-if and predict also carry the spec answer', async () => {
+    const plan = await build();
+    const split = plan.questions[1];
+    const w = split.cases.case1.followUp1;
+    expect(w).toMatchObject({ type: 'whatIf', specAnswer: reference.inputs[w.input.cmd].spec, theirCode: { input: w.input.display, status: 'ok', spec: reference.inputs[w.input.cmd].spec } });
+    expect(split.cases.case1.followUp2.theirCode).toMatchObject({ status: 'ok' });
+    const buggy = (await build({ record: setOutput(okRecord(), 'splitString , a,b,c', '["a", "b"]'), code: V01 })).questions[1].cases;
+    expect(buggy.case4.followUp2).toMatchObject({ type: 'predictBuggy', theirCode: { output: '["a", "b"]', spec: '["a", "b", "c"]' } });
+    expect(buggy.case2.followUp1).toMatchObject({ type: 'debug', theirCode: { output: '["a", "b"]' } });
+    expect(buggy.case4.followUp1.theirCode).toMatchObject({ input: split.mainInput.display });
+  });
+
+  test('a crash or a time limit is stored as such, with no output', async () => {
+    const record = okRecord();
+    const main = record.inputs.find((i) => i.cmd === 'playCraps 2 2 3 4');
+    Object.assign(main, { plainStatus: 'runtime_error', output: null, excludeFromQuestions: true });
+    const split = record.inputs.find((i) => i.cmd === 'splitString , ,a,,b');
+    Object.assign(split, { plainStatus: 'time_limit', output: null, excludeFromQuestions: true });
+    const plan = await build({ record });
+    expect(plan.questions[2].theirCode).toMatchObject({ status: 'crashed', output: null, input: 'the dice values {2, 2, 3, 4}' });
+    expect(plan.questions[1].theirCode).toMatchObject({ status: 'timed out', output: null });
+  });
+
+  test('the plan review shows what their code gives', async () => {
+    const md = renderReview([await build()]);
+    expect(md).toContain('Their code gives `[5, 4, 3, 2, 1]` on `the vector {1, 2, 3, 4, 5}`');
+    expect(md).toContain('(the answer is a count, so it is not compared with this value)');
   });
 });
 
@@ -585,7 +664,7 @@ describe('what-if edits', () => {
 describe('plan-review and the stored plan', () => {
   test('the review has the summary and, per function, the main question and each case branch with the expected answer and its kind', async () => {
     const plan = await build({ record: okRecord({ githubUsername: 'amy' }) });
-    const wrong = await build({ record: setOutput(okRecord({ importId: 'id-2', githubUsername: 'ben' }), 'reverseList 3 5 8', '[3, 5, 8]'), code: V03 });
+    const wrong = await build({ record: setOutput(okRecord({ importId: 'id-2', githubUsername: 'ben' }), 'reverseList 3 5 8', '[3, 5, 8]'), code: V03, docker: makeFakeDocker({ base: V03, reference })() });
     const md = renderReview([plan, wrong, { githubUsername: 'late', status: 'no_version_before_deadline', noPlan: 'no code', questions: [], notes: [], log: [] }], { records: { 'id-1': okRecord({ commitHash: 'abcdef123', headerUsed: 'student' }) } });
     expect(md).toContain('## Summary');
     expect(md).toContain('Students with a plan: 2.');
@@ -621,6 +700,6 @@ describe('plan-review and the stored plan', () => {
     const stored = planForRecord(plan);
     expect(JSON.stringify(stored)).not.toContain('lineText');
     expect(stored.questions[1].text).toBe(plan.questions[1].text);
-    expect(stored.version).toBe(4);
+    expect(stored.version).toBe(5);
   });
 });

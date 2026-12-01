@@ -9,7 +9,7 @@ const log = require('../utils/logger');
  *
  *   per student, per minute         RUN_LIMIT_PER_MINUTE            default 10   (counter per fixed minute, TTL 2 minutes)
  *   per student, per assessment     RUN_LIMIT_PER_ASSESSMENT        default 150  (Run-button runs)
- *   per student, per interview      RUN_LIMIT_AGENT_PER_INTERVIEW   default 30   (agent runs: their own counter, not counted
+ *   per student, per interview      RUN_LIMIT_AGENT_PER_INTERVIEW   default 40   (agent runs: their own counter, not counted
  *                                                                    against the two limits above)
  * Counters live in the DynamoDB table named by RUN_USAGE_TABLE (RunUsage-<Environment>) and are incremented atomically with
  * a condition, so concurrent calls cannot go over a limit. A Run is counted in both of its counters or in neither.
@@ -17,7 +17,7 @@ const log = require('../utils/logger');
  * logged. Only counts are logged, never code.
  */
 
-const DEFAULTS = { perMinute: 10, perAssessment: 150, agentPerInterview: 30 };
+const DEFAULTS = { perMinute: 10, perAssessment: 150, agentPerInterview: 40 };
 const MINUTE_MS = 60 * 1000;
 
 function limit(name, fallback) {

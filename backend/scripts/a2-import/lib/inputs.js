@@ -1,5 +1,5 @@
-// Every candidate input of one function in questions.json: the standard and target inputs, the main logic question's input and the
-// smaller logic question's input (case 4). The import runs all of them under the sanitizers, so "their code is right" and every follow-up
+// Every candidate input of one function in questions.json: the standard and target inputs, the main logic question's input (the step
+// question of case 4 uses the main input too). The import runs all of them under the sanitizers, so "their code is right" and every follow-up
 // input come from the same record.
 function candidateInputs(questions, fn) {
   const f = questions.functions[fn];

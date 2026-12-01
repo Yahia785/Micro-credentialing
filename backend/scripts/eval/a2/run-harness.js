@@ -31,7 +31,7 @@ const args = process.argv.slice(2);
 const flag = (name) => args.includes(name);
 const option = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : null; };
 const RUNNER = option('--runner') || 'local';
-const LIMIT_PER_INTERVIEW = 30; // run-limiter: RUN_LIMIT_AGENT_PER_INTERVIEW
+const LIMIT_PER_INTERVIEW = 40; // run-limiter: RUN_LIMIT_AGENT_PER_INTERVIEW
 
 const questions = JSON.parse(fs.readFileSync(path.join(ROOT, 'questions.json'), 'utf8'));
 const fnNames = Object.keys(questions.functions);

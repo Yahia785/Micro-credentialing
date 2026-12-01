@@ -1,4 +1,4 @@
-// plan-review.md (version 4): every plan in plain, readable form, every question with its expected answer in each case branch. Written under
+// plan-review.md (version 5): every plan in plain, readable form, every question with its expected answer in each case branch. Written under
 // D:/a2-pilot-test, never inside the repo.
 const q = (text) => '`' + String(text).replace(/`/g, "'") + '`';
 const PRIMARY_FUNCTIONS = ['reverseList', 'splitString', 'playCraps', 'mode'];
@@ -48,6 +48,9 @@ function summarize(plans) {
   return { students: withPlan.length, withoutPlan: plans.filter((p) => p.noPlan), codeRight, types, needsManual, sameChange, compile, unavailable };
 }
 
+/** What their code gives on an input, as the review page shows it. */
+const codeGives = (t) => (!t ? null : t.status === 'ok' ? q(t.output) : t.status);
+
 /** One follow-up exactly as the student would see it, with the expected answer and what kind of answer it is. */
 function followUpLines(label, f) {
   if (!f) return [`- ${label}: none`];
@@ -61,9 +64,10 @@ function followUpLines(label, f) {
   }
   if (f.type === 'predictBuggy') out.push(`  - Their output ${q(f.answer)} differs from the spec answer ${q(f.specAnswer)} on this input`);
   if (f.type === 'debug') out.push(`  - Shows their output ${q(f.theirOutput)} and the spec answer ${q(f.specAnswer)}${f.targeted ? ` (targeted input, ${f.bug || 'bug'})` : ''}`);
-  if (f.type === 'change') out.push('  - Expected: a line of their code and a change that fixes it (judged against the line the debug question found).');
+  if (f.type === 'change') out.push('  - Expected: a change to their code, explained in words, that fixes the bug the debug question found (judged by the checker model; the instructor override decides later).');
+  if (f.type === 'stepQuestion') out.push(`  - Input: ${q(f.input.display)} (the main input). Expected answer (logic answer, worked out from the spec: ${f.compare === 'craps' ? 'sum and win/lose/point' : 'a value'}): ${q(f.answerKey)}`);
+  if (f.theirCode && f.type !== 'stepQuestion') out.push(`  - Their code gives ${codeGives(f.theirCode)} on ${q(f.theirCode.input)}${f.specAnswer !== undefined && f.specAnswer !== null ? `; the spec gives ${q(f.specAnswer)}` : ''}`);
   if (f.answer !== undefined && f.answer !== null) out.push(`  - Expected answer (${f.answerType} answer, from their code): ${q(f.answer)}`);
-  if (f.type === 'smallLogic') out.push(`  - Expected answer (logic answer, the spec): ${q(f.answerKey)}`);
   return out;
 }
 
@@ -77,6 +81,7 @@ function questionBlock(x) {
   }
   lines.push(`#### Question ${x.index}: ${title}, logic (the main question)`, '', `> ${x.text}`, '');
   lines.push(`- Expected answer (logic answer, the spec): ${q(x.answerKey)}`);
+  if (x.theirCode) lines.push(`- Their code gives ${codeGives(x.theirCode)} on ${q(x.theirCode.input)}${x.codeComparable === false ? ' (the answer is a count, so it is not compared with this value)' : ''}; the spec gives ${q(x.theirCode.spec)}`);
   lines.push(`- If the answer is unclear, once and not counted as a follow-up: > ${x.clarify}`);
   if (!x.cases) { lines.push(`- No follow-ups: ${x.note}`, ''); return lines; }
   const right = x.codeRight === true ? `yes (the spec answer on all ${x.codeRightChecked} safe inputs)` : x.codeRight === false ? `no (differs on ${x.codeRightFailing.length} of ${x.codeRightChecked} safe inputs: ${x.codeRightFailing.map(q).join(', ')})` : 'unknown (no input ran cleanly)';
@@ -92,7 +97,7 @@ function questionBlock(x) {
 
 function renderReview(plans, { records = {} } = {}) {
   const s = summarize(plans);
-  const md = ['# A2 plan review (version 4, every follow-up needs their own code)', '', '## Summary', ''];
+  const md = ['# A2 plan review (version 5, every follow-up needs their own code)', '', '## Summary', ''];
   md.push(`- Students with a plan: ${s.students}. Without a plan: ${s.withoutPlan.length}${s.withoutPlan.length ? ` (${s.withoutPlan.map((p) => `${p.githubUsername}: ${p.noPlan}`).join('; ')})` : ''}.`);
   md.push(`- "Their code is right" per function (logic questions that have follow-ups): ${Object.entries(s.codeRight).map(([fn, c]) => `${fn} right ${c.right}, wrong ${c.wrong}${c.unknown ? `, unknown ${c.unknown}` : ''}`).join('; ') || 'none'}.`);
   md.push(`- Follow-ups prepared by type: ${Object.entries(s.types).map(([t, n]) => `${t} ${n}`).join(', ') || 'none'}.`);

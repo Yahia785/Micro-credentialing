@@ -113,9 +113,9 @@ describe('the real runner support: cache and agent run limit', () => {
     expect(fs.existsSync(path.join(tmp, 'c2'))).toBe(false);
   });
 
-  it('the counter stops at 30 per interview, like the product', async () => {
+  it('the counter stops at 40 per interview, like the product', async () => {
     const support = createRunSupport({ mode: 'fake' });
-    for (let i = 0; i < 30; i += 1) await support.countRun({ interviewId: 'a' });
+    for (let i = 0; i < 40; i += 1) await support.countRun({ interviewId: 'a' });
     await expect(support.countRun({ interviewId: 'a' })).rejects.toBeInstanceOf(RateLimitError);
     await expect(support.countRun({ interviewId: 'b' })).resolves.toBeUndefined();
   });

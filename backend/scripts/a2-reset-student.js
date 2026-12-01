@@ -5,16 +5,17 @@
  *   node scripts/a2-reset-student.js --email <email> --test-emails <a@x.edu,b@y.edu> [--yes]
  *
  * It removes, for that one user: the student interview (inta_<userId>: its META and turn items), the "username not found" items
- * (a2nf_<userId>) and the claim on the imported record (claimedBy, claimedAt are removed; the record itself is kept).
- * Recordings already uploaded to S3 are not touched.
+ * (a2nf_<userId>), the claim on the imported record (claimedBy, claimedAt are removed; the record itself is kept) and the agent run counter of
+ * that interview (agent#<userId>#inta_<userId> in RunUsage-dev: the interview id never changes, so without this the counts of earlier attempts
+ * add up and the runs of the next attempt are refused). Recordings already uploaded to S3 are not touched.
  *
  * Safety: --email must be in the --test-emails list given on the same command line, otherwise nothing runs. Without --yes it prints what
  * it would remove and writes nothing. It removes only items whose key starts with inta_ / a2nf_ plus that user's id.
- * Dev only (Interviews-dev, ImportedSubmissions-dev, Users). Needs AWS credentials for the dev account.
+ * Dev only (Interviews-dev, ImportedSubmissions-dev, RunUsage-dev, Users). Needs AWS credentials for the dev account.
  */
 const path = require('path');
 
-const DEV = Object.freeze({ region: 'us-east-1', users: 'Users', interviews: 'Interviews-dev', imported: 'ImportedSubmissions-dev' });
+const DEV = Object.freeze({ region: 'us-east-1', users: 'Users', interviews: 'Interviews-dev', imported: 'ImportedSubmissions-dev', runUsage: 'RunUsage-dev' });
 
 function parseArgs(argv) {
   const args = { testEmails: [] };
@@ -46,10 +47,12 @@ function assertTestAccount(email, testEmails) {
 
 const interviewIdOf = (userId) => `inta_${userId}`;
 const missIdOf = (userId) => `a2nf_${userId}`;
+const counterKeyOf = (userId) => `agent#${userId}#${interviewIdOf(userId)}`;
 
 /**
  * Does the reset. The database is passed in, so the dry run and the safety checks can be tested.
- * db: { findUserId(email), itemsOf(interviewId) -> [{interviewId, sk}], claimedImportId(userId), deleteItem(key), unclaim(importId, userId) }
+ * db: { findUserId(email), itemsOf(interviewId) -> [{interviewId, sk}], claimedImportId(userId), deleteItem(key), unclaim(importId, userId),
+ *       counterOf(key) -> the count or null, deleteCounter(key) }
  */
 async function reset({ email, testEmails, yes = false }, db, print = console.log) {
   assertTestAccount(email, testEmails);
@@ -59,25 +62,28 @@ async function reset({ email, testEmails, yes = false }, db, print = console.log
   const interviewItems = await db.itemsOf(interviewIdOf(userId));
   const missItems = await db.itemsOf(missIdOf(userId));
   const importId = await db.claimedImportId(userId);
+  const counterKey = counterKeyOf(userId);
+  const counter = db.counterOf ? await db.counterOf(counterKey) : null;
   const toDelete = [...interviewItems, ...missItems];
   // The keys come from queries on the exact ids above, but the prefix is checked again before anything is deleted.
   toDelete.forEach((key) => {
     if (key.interviewId !== interviewIdOf(userId) && key.interviewId !== missIdOf(userId)) throw new Error('Refusing to delete an item that is not this user\'s student item');
   });
 
-  print(`User ${userId}: ${interviewItems.length} interview item(s), ${missItems.length} username-not-found item(s), ${importId ? `claim on record ${importId}` : 'no claim'}`);
-  if (!toDelete.length && !importId) {
+  print(`User ${userId}: ${interviewItems.length} interview item(s), ${missItems.length} username-not-found item(s), ${importId ? `claim on record ${importId}` : 'no claim'}, ${counter === null ? 'no agent run counter' : `agent run counter at ${counter}`}`);
+  if (!toDelete.length && !importId && counter === null) {
     print('Nothing to remove.');
-    return { removed: 0, unclaimed: false };
+    return { removed: 0, unclaimed: false, counterCleared: false };
   }
   if (!yes) {
     print('DRY RUN: nothing is written (add --yes to remove them)');
-    return { removed: 0, unclaimed: false, dryRun: true };
+    return { removed: 0, unclaimed: false, counterCleared: false, dryRun: true };
   }
   for (const key of toDelete) await db.deleteItem(key);
   if (importId) await db.unclaim(importId, userId);
-  print(`Removed ${toDelete.length} item(s)${importId ? ' and the claim' : ''}.`);
-  return { removed: toDelete.length, unclaimed: !!importId };
+  if (counter !== null) await db.deleteCounter(counterKey);
+  print(`Removed ${toDelete.length} item(s)${importId ? ' and the claim' : ''}${counter !== null ? ' and the agent run counter' : ''}.`);
+  return { removed: toDelete.length, unclaimed: !!importId, counterCleared: counter !== null };
 }
 
 async function main() {
@@ -88,7 +94,7 @@ async function main() {
 
   const sharedRequire = require('module').createRequire(path.join(__dirname, '../shared/nodejs/package.json'));
   const { DynamoDBClient } = sharedRequire('@aws-sdk/client-dynamodb');
-  const { DynamoDBDocumentClient, ScanCommand, QueryCommand, DeleteCommand, UpdateCommand } = sharedRequire('@aws-sdk/lib-dynamodb');
+  const { DynamoDBDocumentClient, ScanCommand, QueryCommand, DeleteCommand, UpdateCommand, GetCommand } = sharedRequire('@aws-sdk/lib-dynamodb');
   const doc = DynamoDBDocumentClient.from(new DynamoDBClient({ region: DEV.region }));
 
   const db = {
@@ -136,6 +142,13 @@ async function main() {
     async deleteItem(key) {
       await doc.send(new DeleteCommand({ TableName: DEV.interviews, Key: { interviewId: key.interviewId, sk: key.sk } }));
     },
+    async counterOf(key) {
+      const result = await doc.send(new GetCommand({ TableName: DEV.runUsage, Key: { pk: key } }));
+      return result.Item ? Number(result.Item.count) || 0 : null;
+    },
+    async deleteCounter(key) {
+      await doc.send(new DeleteCommand({ TableName: DEV.runUsage, Key: { pk: key } }));
+    },
     async unclaim(importId, userId) {
       await doc.send(new UpdateCommand({
         TableName: DEV.imported,
@@ -157,4 +170,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { parseArgs, assertTestAccount, reset, interviewIdOf, missIdOf };
+module.exports = { parseArgs, assertTestAccount, reset, interviewIdOf, missIdOf, counterKeyOf };

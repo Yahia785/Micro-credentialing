@@ -1,5 +1,5 @@
 /**
- * The A2 pilot interview's questions, taken from a student's plan (version 4, the case design; built by backend/scripts/a2-import/plan.js and
+ * The A2 pilot interview's questions, taken from a student's plan (version 5, the case design; built by backend/scripts/a2-import/plan.js and
  * stored on the ImportedSubmissions record as `plan`). The plan decides everything that is asked; nothing here calls a model or runs code.
  *
  * What is stored on an interview is the plan WITHOUT the GitHub username (stripPlan) and a per-function log (initialLog). The username
@@ -12,7 +12,7 @@ const SOURCE = 'a2-pilot';
 const PROMPT_VERSION = 'host.a2';
 const THEME_ID = 'code';
 const THEME_TITLE = 'Questions about your code';
-const PLAN_VERSION = 4;
+const PLAN_VERSION = 5;
 
 /** A copy of the plan with every field that identifies a student removed. */
 function stripPlan(plan) {
@@ -57,6 +57,7 @@ const isCompile = (q) => q.kind === 'compileError' || q.kind === 'compileErrorOu
 function hintFor(plan, { expected, fn, type }) {
   if (!plan || !plan.valueHint || expected === null || expected === undefined || expected === '') return null;
   if (type === 'debug' || type === 'change' || type === 'compileError' || type === 'compileErrorOutside') return null;
+  if (type === 'stepQuestion' && fn === 'playCraps') return null; // its answer is a sum and a word, not a value to quote
   const text = String(expected);
   const { shape } = expectedShape('predict', text);
   const stringy = shape === 'string' || shape === 'strings' || (shape === 'list' && fn === 'splitString') || (type === 'tracing' && text.includes('"'));
@@ -73,7 +74,7 @@ function mainStep(q, plan = null) {
   return {
     step: 'main', kind: compile ? 'compile' : 'logic', type: compile ? q.kind : 'logic', text: q.text,
     ...(hint ? { hint } : {}),
-    expected: q.answerKey, expectedSource: compile ? 'compiler' : 'spec', studentAnswer: null, result: null,
+    expected: q.answerKey, expectedSource: compile ? 'compiler' : 'spec', ...(q.theirCode ? { theirCode: q.theirCode } : {}), studentAnswer: null, result: null,
   };
 }
 

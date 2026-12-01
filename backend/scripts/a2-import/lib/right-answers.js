@@ -41,7 +41,8 @@ const BUGS = {
 /**
  * The scripted answers of a case 2 function.
  * @param {{ bug: string|null, code: string|null, fn: string, description?: string|null }} input
- * @returns {{ why: string, line: string, wrongLine: string }}
+ * @returns {{ why: string, line: string, wrongLine: string, change: string, wrongChange: string, lineNumber: number|null }}
+ *   change / wrongChange: the answer to "what would you change?", in words (no line number)
  */
 function caseTwoAnswers({ bug, code, fn, description = null }) {
   const region = code ? regionOf(code, fn) : null;
@@ -54,7 +55,9 @@ function caseTwoAnswers({ bug, code, fn, description = null }) {
   const line = info && where ? `Line ${where.number}, \`${where.text}\`: ${info.fix}.` : (info ? `I would fix it: ${info.fix}.` : 'I would fix it: the line that causes the wrong result');
   // a line that is NOT where the bug is: the function's own first line (its signature), with a change that does not help
   const wrongLine = region ? `Line ${region.from}, the function header: I would change the parameter types there.` : 'The function header, I would change the parameter types there';
-  return { why, line, wrongLine, lineNumber: where ? where.number : null };
+  const change = info ? `I would ${info.fix}.` : 'I would change the part of my code that gives the wrong result so that it follows the assignment';
+  const wrongChange = 'I would change the parameter types in the function header.';
+  return { why, line, wrongLine, change, wrongChange, lineNumber: where ? where.number : null };
 }
 
 /**

@@ -13,7 +13,7 @@ const importedStore = require('../a2/imported-store');
 const { startPracticeInterview, prepareInterview, submitAnswer, getInterview } = require('../services/interview-service');
 const a2 = require('../services/a2-interview');
 const planConfig = require('../a2/plan-config');
-const { checkValue, judgeExplanation, compareValue, givesNoValue, CHECK_SYSTEM, JUDGE_SYSTEM } = require('../a2/check');
+const { checkValue, judgeExplanation, compareValue, givesNoValue, matchFlags, checkCraps, CHECK_SYSTEM, JUDGE_SYSTEM } = require('../a2/check');
 const { ValidationError } = require('../utils/errors');
 const { IMPORT_ID, USERNAME, CODE, formAPlan, brokenPlan, crapsQuestion, okRecord, MILESTONE, RUNTIME } = require('./helpers/a2-fixture');
 const { fakeRunBatch, fakeModel } = require('./helpers/a2-fakes');
@@ -178,7 +178,7 @@ describe('the case', () => {
     ['case 1: logic right, code right', CRAPS, '1', 1, plan.questions[2].cases.case1.followUp1.text],
     ['case 2: logic right, code wrong', REV, '2', 2, 'Your reverseList returns [3, 5, 8] for the vector {3, 5, 8}. Why does it give that instead of [8, 5, 3]?'],
     ['case 3: logic wrong, code right', CRAPS, '0', 3, plan.questions[2].cases.case3.followUp1.text],
-    ['case 4: logic wrong, code wrong', REV, '5', 4, 'To reverse {1, 2, 3} in place, how many swaps are needed?'],
+    ['case 4: logic wrong, code wrong', REV, '5', 4, 'Start with the vector {1, 2, 3, 4, 5}. Swap the first and last values, then swap the second and second-to-last values. What does the list look like now?'],
   ];
   it.each(routes)('%s', async (_name, index, typed, expectedCase, firstFollowUp) => {
     const { id } = await start();
@@ -194,12 +194,12 @@ describe('the case', () => {
     plan.questions[2] = { ...crapsQuestion({ codeRight: null }), index: 3 };
     plan.questions[2].cases.case1 = { available: false, reason: 'no safe input was run' };
     plan.questions[2].cases.case3 = { available: false, reason: 'x' };
-    plan.questions[2].cases.case4 = { available: true, followUp1: { type: 'smallLogic', input: { cmd: 'playCraps 3 4', display: 'x' }, text: 'What does playCraps return for {3, 4}?', answerKey: '0', answerType: 'logic' }, followUp2: { type: 'predictBuggy', unavailable: 'no safe input was run', needsManual: true } };
+    plan.questions[2].cases.case4 = { available: true, followUp1: { type: 'stepQuestion', input: { cmd: 'playCraps 2 2 3 4', display: 'the dice values {2, 2, 3, 4}' }, text: 'For the dice values {2, 2, 3, 4}, what is the sum of the first two dice, and does that end the game, or set a point?', answerKey: '4, point', answerType: 'logic', compare: 'craps', answerParts: { sum: 4, outcome: 'point' } }, followUp2: { type: 'predictBuggy', unavailable: 'no safe input was run', needsManual: true } };
     const { id } = await start(plan);
     goTo(id, CRAPS);
     const next = await answer(id, '1', fakeModel()); // logic RIGHT
     expect(entryOf(id, CRAPS)).toMatchObject({ logicRight: true, case: 4, caseNote: expect.stringContaining('case 4 path') });
-    expect(next.question).toBe('What does playCraps return for {3, 4}?');
+    expect(next.question).toBe('For the dice values {2, 2, 3, 4}, what is the sum of the first two dice, and does that end the game, or set a point?');
   });
 
   it('the fixed follow-ups of the M4 flow are not used: every follow-up comes from the plan\'s case', async () => {
@@ -257,20 +257,21 @@ describe('the follow-up checks', () => {
     expect(entryOf(id, SPLIT).label).toBe('case 3 | what-if: right | what-if state: right');
   });
 
-  it('case 4: the smaller logic question is checked against the spec key; predict on buggy code against what their code returns', async () => {
+  it('case 4: the step question is checked against the spec; predict on buggy code against what their code returns', async () => {
     const { id } = await start();
     const model = fakeModel();
     await answer(id, '5', model);
-    await answer(id, '1', model);
-    expect(pathOf(id)[1]).toMatchObject({ type: 'smallLogic', expected: '1', expectedSource: 'spec', result: 'right' });
+    await answer(id, '5 4 3 2 1', model);
+    expect(pathOf(id)[1]).toMatchObject({ type: 'stepQuestion', expected: '[5, 4, 3, 2, 1]', expectedSource: 'spec', result: 'right', matchesSpec: 'yes' });
+    expect(pathOf(id)[1].text).toBe('Start with the vector {1, 2, 3, 4, 5}. Swap the first and last values, then swap the second and second-to-last values. What does the list look like now?');
     expect(pathOf(id)[2]).toMatchObject({ type: 'predictBuggy', expected: '[3, 5, 8]', expectedSource: 'code' });
     expect(pathOf(id)[2].text).toContain('This question is about how your code behaves, not what the assignment asks for.');
     await answer(id, '[8, 5, 3]', model); // what the assignment asks for, not what their code does
     expect(pathOf(id)[2].result).toBe('wrong');
-    expect(entryOf(id).label).toBe('case 4 | small logic: right | predict: wrong');
+    expect(entryOf(id).label).toBe('case 4 | step: right | predict: wrong');
   });
 
-  it('case 2: "why" and "which line" are judged by the checker model with their code, the input, their output and the spec answer, with the quote it relied on', async () => {
+  it('case 2: "why" and "what would you change" are judged by the checker model with their code, the input, their output and the spec answer, with the quote it relied on', async () => {
     const { id } = await start();
     const model = fakeModel({ judge: ({ answer: text }) => (/size/.test(text) ? 'right' : 'partly') });
     await answer(id, '2', model);
@@ -285,7 +286,10 @@ describe('the follow-up checks', () => {
     expect(message).toContain('The specification says it should print: [8, 5, 3]');
     await answer(id, 'Something on line 4', model);
     expect(pathOf(id)[2]).toMatchObject({ type: 'change', result: 'partly', quote: 'Something on line 4' });
-    expect(entryOf(id).label).toBe('case 2 | why: right | line: partly');
+    expect(entryOf(id).label).toBe('case 2 | why: right | change: partly');
+    expect(pathOf(id)[2].text).toBe('What would you change in your code so it gives the right answer? Explain in words. You do not need to write code.');
+    expect(pathOf(id)[2]).not.toHaveProperty('matchesSpec');
+    expect(pathOf(id)[2]).not.toHaveProperty('matchesCode');
     expect(model.requests.at(-1).messages[0].content[0].text).toContain('Their earlier answer to "why": The loop runs to vec.size()');
   });
 
@@ -406,10 +410,10 @@ describe('"don\'t know" and "explained, no value"', () => {
 describe('unclear stays unclear in every final label', () => {
   const step = (name, type, result, extra = {}) => ({ step: name, type, result, ...extra });
   it('case 2: why and line unclear', () => {
-    expect(a2.labelOf({ hasFollowUps: true, kind: 'logic', case: 2, clarified: false, path: [step('main', 'logic', 'right'), step('followUp1', 'debug', 'unclear'), step('followUp2', 'change', 'unclear')] })).toBe('case 2 | why: unclear | line: unclear');
+    expect(a2.labelOf({ hasFollowUps: true, kind: 'logic', case: 2, clarified: false, path: [step('main', 'logic', 'right'), step('followUp1', 'debug', 'unclear'), step('followUp2', 'change', 'unclear')] })).toBe('case 2 | why: unclear | change: unclear');
   });
   it('the logic answer still unclear after the clarify is said in the label, and a skipped step stays skipped', () => {
-    expect(a2.labelOf({ hasFollowUps: true, kind: 'logic', case: 4, clarified: true, path: [step('main', 'logic', 'unclear'), step('clarify', 'logic', 'unclear'), step('followUp1', 'smallLogic', 'unclear'), step('followUp2', 'predictBuggy', null, { skipped: 'x' })] })).toBe('case 4 (clarified) | main: unclear | small logic: unclear | predict: skipped');
+    expect(a2.labelOf({ hasFollowUps: true, kind: 'logic', case: 4, clarified: true, path: [step('main', 'logic', 'unclear'), step('clarify', 'logic', 'unclear'), step('followUp1', 'stepQuestion', 'unclear'), step('followUp2', 'predictBuggy', null, { skipped: 'x' })] })).toBe('case 4 (clarified) | main: unclear | step: unclear | predict: skipped');
   });
   it('compile error and no code: unclear', () => {
     expect(a2.labelOf({ hasFollowUps: false, kind: 'compileError', path: [step('main', 'compile', 'unclear')] })).toBe('compile error: unclear');
@@ -457,12 +461,13 @@ describe('a hedge is unclear, never wrong', () => {
 describe('case 2 judge: clear rules, decided without the model where the answer is clear', () => {
   const judge = (mode, answer, model = fakeModel({ judge: () => 'right' })) => judgeExplanation({ mode, question: 'q', code: CODE, input: 'x', theirOutput: 'y', specAnswer: 'z', answer, converseFn: model, modelId: 'm' }).then((r) => ({ r, model }));
 
-  it('the judge prompt states the rules for "why" and for "which line"', () => {
+  it('the judge prompt states the rules for "why" and for "what would you change"', () => {
     expect(JUDGE_SYSTEM).toContain('matches THEIR code and THEIR output');
     expect(JUDGE_SYSTEM).toContain('blames the compiler, the test');
-    expect(JUDGE_SYSTEM).toContain('a specific line of their function (a line number, or quoting their code) AND says the change');
-    expect(JUDGE_SYSTEM).toContain('names no specific line');
-    expect(JUDGE_SYSTEM).toContain('only if it points to the right line but gives no change');
+    expect(JUDGE_SYSTEM).toContain('describes a change to their function that would fix the real cause');
+    expect(JUDGE_SYSTEM).toContain('a line number or exact code is not needed');
+    expect(JUDGE_SYSTEM).toContain('only if it points at the right place or the right problem but gives no workable change');
+    expect(JUDGE_SYSTEM).not.toContain('names no specific line');
   });
 
   it('a why that blames the compiler or the test, or says the code is fine, is wrong', async () => {
@@ -473,16 +478,23 @@ describe('case 2 judge: clear rules, decided without the model where the answer 
     }
   });
 
-  it('a "which line" answer with no line number and no code is unclear', async () => {
-    for (const text of ['The first line of the function, I would add a check there', 'Somewhere in the loop, I would fix it']) {
-      const { r, model } = await judge('line', text);
+  it('a "what would you change" answer in words needs no line number and no code: it goes to the model; a hedge is unclear without it', async () => {
+    for (const text of ['The first line of the function, I would add a check there', 'In the loop, I would stop it halfway']) {
+      const { r, model } = await judge('fix', text);
+      expect(r).toMatchObject({ verdict: 'correct', method: 'model', modelUsed: true });
+      expect(model.requests).toHaveLength(1);
+    }
+    for (const text of ['It depends, maybe I would change something', 'not sure what to change']) {
+      const { r, model } = await judge('fix', text);
       expect(r).toMatchObject({ verdict: 'unclear', method: 'compare', modelUsed: false });
       expect(model.requests).toHaveLength(0);
     }
+    const { r: blame } = await judge('fix', 'Nothing is wrong with my function, the test is wrong');
+    expect(blame).toMatchObject({ verdict: 'wrong', modelUsed: false });
   });
 
   it('an answer that names a line or quotes code goes to the model, at temperature 0', async () => {
-    const { r, model } = await judge('line', 'Line 5: change `i < vec.size()` to `i < vec.size() / 2`');
+    const { r, model } = await judge('fix', 'Line 5: change `i < vec.size()` to `i < vec.size() / 2`');
     expect(r.verdict).toBe('correct');
     expect(model.requests).toHaveLength(1);
     expect(model.requests[0].temperature).toBe(0);
@@ -492,7 +504,7 @@ describe('case 2 judge: clear rules, decided without the model where the answer 
 
   it('the same answer gets the same verdict every time (a deterministic judge and a model at temperature 0)', async () => {
     const seen = new Set();
-    for (let i = 0; i < 3; i += 1) seen.add((await judge('line', 'The first line of the function, I would add a check there')).r.verdict);
+    for (let i = 0; i < 3; i += 1) seen.add((await judge('fix', 'The first line of the function, I would add a check there')).r.verdict);
     expect(seen.size).toBe(1);
   });
 });
@@ -537,7 +549,7 @@ describe('the final labels', () => {
     let last;
     for (const text of typed) last = await answer(id, text, model);
     expect(last).toEqual({ ended: true, status: 'completed' });
-    expect(metaOf(id).a2Log.map((e) => e.label)).toEqual(['case 2 | why: right | line: right', 'case 1 | what-if: right | what-if state: right', 'case 1 | what-if: right']);
+    expect(metaOf(id).a2Log.map((e) => e.label)).toEqual(['case 2 | why: right | change: right', 'case 1 | what-if: right | what-if state: right', 'case 1 | what-if: right']);
     expect(metaOf(id).status).toBe('completed');
   });
 });
@@ -588,7 +600,7 @@ describe('case 2 is the only case that shows their output and the spec answer', 
   it('in the questions the engine asks: no other step states their output, the spec answer or a private value', async () => {
     const { id } = await start();
     const model = fakeModel();
-    for (const text of ['5', '1', '1']) await answer(id, text, model); // case 4 path: small logic, predict on buggy code
+    for (const text of ['5', '1', '1']) await answer(id, text, model); // case 4 path: step question, predict on buggy code
     const asked = pathOf(id).filter((s) => s.step !== 'main').map((s) => s.text).join(' ');
     ['[3, 5, 8]', '[8, 5, 3]'].forEach((secret) => expect(asked).not.toContain(secret));
   });
@@ -828,7 +840,7 @@ describe('the line about quotes under string answers', () => {
   test('string and list-of-strings answers get the line under the question, the text is unchanged; numbers do not', () => {
     const { hintFor, shownWith, mainStep, shownMain } = planConfig;
     expect(hintFor(withLine, { expected: '"", "a"', fn: 'splitString', type: 'predict' })).toBe(LINE);
-    expect(hintFor(withLine, { expected: '"a"', fn: 'splitString', type: 'smallLogic' })).toBe(LINE);
+    expect(hintFor(withLine, { expected: '"a"', fn: 'splitString', type: 'stepQuestion' })).toBe(LINE);
     expect(hintFor(withLine, { expected: '[]', fn: 'splitString', type: 'whatIf' })).toBe(LINE);
     expect(hintFor(withLine, { expected: '"ab"', fn: 'splitString', type: 'whatIfState' })).toBe(LINE);
     expect(hintFor(withLine, { expected: '3', fn: 'splitString', type: 'whatIfState' })).toBeNull();
@@ -842,5 +854,159 @@ describe('the line about quotes under string answers', () => {
     expect(step.hint).toBe(LINE);
     expect(shownMain(withLine, split)).toBe(`${split.text}\n${LINE}`);
     expect(mainStep(split, formAPlan()).hint).toBeUndefined();
+  });
+});
+
+describe('the two match flags on every value answer', () => {
+  const SPLIT_WHATIF = { specAnswer: '["a", "b", "c"]', theirCode: { input: 'the string "a,b,c" with delimiter \',\'', output: '["a", "b", "c"]', status: 'ok', spec: '["a", "b", "c"]' } };
+  const planWithSpec = () => {
+    const plan = formAPlan();
+    Object.assign(plan.questions[1].cases.case1.followUp1, SPLIT_WHATIF);
+    return plan;
+  };
+  const stepPlan = () => {
+    const plan = formAPlan();
+    plan.questions[2] = { ...crapsQuestion({ codeRight: null }), index: 3 };
+    plan.questions[2].cases.case1 = { available: false, reason: 'no safe input was run' };
+    plan.questions[2].cases.case3 = { available: false, reason: 'x' };
+    plan.questions[2].cases.case4 = {
+      available: true,
+      followUp1: { type: 'stepQuestion', input: { cmd: 'playCraps 2 2 3 4', display: 'the dice values {2, 2, 3, 4}' }, text: 'For the dice values {2, 2, 3, 4}, what is the sum of the first two dice, and does that end the game, or set a point?', answerKey: '4, point', answerType: 'logic', compare: 'craps', answerParts: { sum: 4, outcome: 'point' }, theirCode: { input: 'the dice values {2, 2, 3, 4}', output: '1', status: 'ok', spec: '1' } },
+      followUp2: { type: 'predictBuggy', unavailable: 'no safe input was run', needsManual: true },
+    };
+    return plan;
+  };
+
+  it('the main question: matches the spec key and what their code gives on the main input; the plan\'s run is stored on the step', async () => {
+    const { id } = await start();
+    goTo(id, SPLIT);
+    const model = fakeModel();
+    await answer(id, '"", "a", "", "b"', model);
+    expect(pathOf(id, SPLIT)[0]).toMatchObject({ result: 'right', matchesSpec: 'yes', matchesCode: 'yes', theirCode: { output: '["", "a", "", "b"]', status: 'ok', spec: '["", "a", "", "b"]' } });
+    const wrong = await start();
+    goTo(wrong.id, SPLIT);
+    await answer(wrong.id, '"a", "b"', model);
+    expect(pathOf(wrong.id, SPLIT)[0]).toMatchObject({ result: 'wrong', matchesSpec: 'no', matchesCode: 'no' });
+  });
+
+  it('a count that cannot be compared with their code (swaps) gets matchesSpec only; the plan\'s run is still shown', async () => {
+    const { id } = await start();
+    await answer(id, '2', fakeModel());
+    expect(pathOf(id)[0]).toMatchObject({ result: 'right', matchesSpec: 'yes', theirCode: { output: '[1, 2, 3, 4, 5]' } });
+    expect(pathOf(id)[0]).not.toHaveProperty('matchesCode');
+  });
+
+  it('their code can differ from the spec: a student who gives the spec answer matches the spec and not their code', async () => {
+    const plan = formAPlan();
+    plan.questions[2].theirCode = { input: 'the dice values {2, 2, 3, 4}', output: '2', status: 'ok', spec: '1' };
+    const { id } = await start(plan);
+    goTo(id, CRAPS);
+    await answer(id, '1', fakeModel());
+    expect(pathOf(id, CRAPS)[0]).toMatchObject({ result: 'right', matchesSpec: 'yes', matchesCode: 'no' });
+  });
+
+  it('a crashed or timed-out run gives no value to compare with: matchesSpec only', async () => {
+    const plan = formAPlan();
+    plan.questions[2].theirCode = { input: 'the dice values {2, 2, 3, 4}', output: null, status: 'crashed', spec: '1' };
+    const { id } = await start(plan);
+    goTo(id, CRAPS);
+    await answer(id, '1', fakeModel());
+    expect(pathOf(id, CRAPS)[0]).toMatchObject({ matchesSpec: 'yes', theirCode: { status: 'crashed' } });
+    expect(pathOf(id, CRAPS)[0]).not.toHaveProperty('matchesCode');
+  });
+
+  it('"I don\'t know", a hedge and an explanation with no value show both flags as "no value"', async () => {
+    const model = fakeModel();
+    for (const text of ["I don't know", 'A list with the letters in it, maybe some empty ones', 'The function scans the string and cuts it at each delimiter into separate pieces']) {
+      const { id } = await start();
+      goTo(id, SPLIT);
+      await answer(id, text, model);
+      expect(pathOf(id, SPLIT)[0]).toMatchObject({ matchesSpec: 'no value', matchesCode: 'no value' });
+    }
+  });
+
+  it('what-if output: matchesCode is the check (the changed code), matchesSpec says whether they gave the spec answer for the input instead; "it stays the same" is the value before the change', async () => {
+    const model = fakeModel();
+    const run = async (typed) => {
+      const { id } = await start(planWithSpec());
+      goTo(id, SPLIT);
+      await answer(id, '"", "a", "", "b"', model);
+      await answer(id, typed, model);
+      return pathOf(id, SPLIT)[1];
+    };
+    expect(await run('["x", "b", "c"]')).toMatchObject({ result: 'right', matchesCode: 'yes', matchesSpec: 'no', specAnswer: '["a", "b", "c"]' });
+    expect(await run('["a", "b", "c"]')).toMatchObject({ result: 'wrong', matchesCode: 'no', matchesSpec: 'yes' });
+    expect(await run('It would stay the same')).toMatchObject({ result: 'wrong', matchesCode: 'no', matchesSpec: 'yes' });
+    expect(await run("I don't know")).toMatchObject({ result: "don't know", matchesCode: 'no value', matchesSpec: 'no value' });
+  });
+
+  it('what-if state: only matchesCode (a variable at a stop has no spec value)', async () => {
+    const { id } = await start(planWithSpec());
+    goTo(id, SPLIT);
+    const model = fakeModel();
+    await answer(id, '"", "a", "", "b"', model);
+    await answer(id, '["x", "b", "c"]', model);
+    await answer(id, 'start is 3', model);
+    expect(pathOf(id, SPLIT)[2]).toMatchObject({ type: 'whatIfState', result: 'right', matchesCode: 'yes' });
+    expect(pathOf(id, SPLIT)[2]).not.toHaveProperty('matchesSpec');
+  });
+
+  it('predict on buggy code: matchesCode is what their code returns, matchesSpec the spec answer for the same input', async () => {
+    const plan = formAPlan();
+    Object.assign(plan.questions[0].cases.case4.followUp2, { specAnswer: '[8, 5, 3]' });
+    const { id } = await start(plan);
+    const model = fakeModel();
+    await answer(id, '5', model);
+    await answer(id, '5 4 3 2 1', model);
+    await answer(id, '[8, 5, 3]', model);
+    expect(pathOf(id)[2]).toMatchObject({ type: 'predictBuggy', result: 'wrong', matchesCode: 'no', matchesSpec: 'yes' });
+  });
+
+  it('the step question of case 4 is graded against the spec: matchesSpec only; on playCraps the sum and win / lose / point are compared in plain code', async () => {
+    const cases = [
+      ['4, point', 'right', 'yes'], ['The sum is 4 and it sets a point', 'right', 'yes'], ['5 and point', 'wrong', 'no'], ['4, the player wins', 'wrong', 'no'],
+      ['point', 'partly', 'no'], ["I don't know", "don't know", 'no value'], ['It depends how the dice fall', 'unclear', 'no value'],
+    ];
+    for (const [typed, result, flag] of cases) {
+      const { id } = await start(stepPlan());
+      goTo(id, CRAPS);
+      const model = fakeModel();
+      await answer(id, '1', model); // logic right, no safe code: case 4 path
+      await answer(id, typed, model);
+      const step = pathOf(id, CRAPS)[1];
+      expect(step).toMatchObject({ type: 'stepQuestion', expected: '4, point', expectedSource: 'spec', result, matchesSpec: flag });
+      expect(step).not.toHaveProperty('matchesCode');
+      expect(model.requests).toHaveLength(0);
+      expect(step.hint).toBeUndefined(); // the line about quotes is for string answers
+    }
+  });
+
+  it('no flags on a compile-error answer, a "why" or a "what would you change" answer', async () => {
+    const { id } = await start(brokenPlan());
+    await answer(id, 'the semicolon is missing', fakeModel());
+    expect(pathOf(id)[0]).not.toHaveProperty('matchesSpec');
+    expect(pathOf(id)[0]).not.toHaveProperty('matchesCode');
+    const two = await start();
+    await answer(two.id, '2', fakeModel());
+    await answer(two.id, 'The loop runs to vec.size() so every pair is swapped twice', fakeModel());
+    expect(pathOf(two.id)[1]).not.toHaveProperty('matchesSpec');
+    expect(pathOf(two.id)[1]).toHaveProperty('theirOutput');
+  });
+
+  it('matchFlags: an answer the plain comparison cannot read for the second target is read by the model once; a missing target gives no flag', async () => {
+    const model = fakeModel();
+    const out = await matchFlags({ answer: 'The mode is 2 I think', checked: { verdict: 'correct' }, targets: { spec: '2', code: '3' }, question: 'q', converseFn: model, modelId: 'm' });
+    expect(out.flags).toEqual({ matchesSpec: 'yes', matchesCode: 'no' });
+    expect(model.kinds.extract).toBe(1);
+    const none = await matchFlags({ answer: '2', checked: { verdict: 'correct' }, targets: { spec: '2', code: null }, question: 'q', converseFn: model, modelId: 'm' });
+    expect(none.flags).toEqual({ matchesSpec: 'yes' });
+    expect((await matchFlags({ answer: '2', checked: {}, targets: {}, question: 'q', converseFn: model, modelId: 'm' })).flags).toEqual({});
+  });
+
+  it('checkCraps: both parts right is right, a wrong part is wrong, one part right and the other missing is partly, none is unclear', () => {
+    const expected = { sum: 4, outcome: 'point' };
+    const verdict = (answer, e = expected) => checkCraps({ expected: e, answer }).verdict;
+    expect([verdict('4, point'), verdict('2 + 2 = four, it does not end the game'), verdict('5, point'), verdict('4, win'), verdict('4'), verdict('it sets a point'), verdict('no idea')]).toEqual(['correct', 'correct', 'wrong', 'wrong', 'partly', 'partly', 'unclear']);
+    expect([verdict('7, the house loses', { sum: 7, outcome: 'win' }), verdict('7, the house wins', { sum: 7, outcome: 'win' }), verdict('2, craps, the player loses', { sum: 2, outcome: 'lose' })]).toEqual(['correct', 'wrong', 'correct']);
   });
 });

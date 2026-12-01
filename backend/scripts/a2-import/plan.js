@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Builds every student's interview plan (version 4) and a review file to read.
+// Builds every student's interview plan (version 5) and a review file to read.
 //
 //   node scripts/a2-import/plan.js                                  records from the dry-run folder, code from the local repos, plans local only
 //   node scripts/a2-import/plan.js --env dev                        records from the ImportedSubmissions-dev table, code from S3; also writes
@@ -114,7 +114,7 @@ async function main() {
     records[record.importId] = record;
     const prefix = `  ${record.githubUsername} (${record.status}) ... `;
     let plan;
-    if (!PLANNABLE.has(record.status)) plan = { version: 4, importId: record.importId, githubUsername: record.githubUsername, status: record.status, noPlan: `status ${record.status}: there is no code to ask about`, questions: [], notes: [], log: [] };
+    if (!PLANNABLE.has(record.status)) plan = { version: 5, importId: record.importId, githubUsername: record.githubUsername, status: record.status, noPlan: `status ${record.status}: there is no code to ask about`, questions: [], notes: [], log: [] };
     else {
       const files = await loadFiles(record, args, store);
       if (!files || files.code === null) throw new Error(`${record.githubUsername}: the code could not be read`);

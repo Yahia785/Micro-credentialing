@@ -93,7 +93,7 @@ describe('the code the interview Lambdas ship', () => {
   it('lists the records with the fields an admin needs (and reads nothing else)', async () => {
     const store = require('../a2/imported-store');
     const send = jest.fn().mockResolvedValue({ Items: [
-      { importId: 'b', githubUsername: 'fakeuser02', status: 'ok', plan: { version: 4 } },
+      { importId: 'b', githubUsername: 'fakeuser02', status: 'ok', plan: { version: 5 } },
       { importId: 'a', githubUsername: 'fakeuser01', status: 'no_version_before_deadline' },
     ] });
     class Scan { constructor(input) { this.input = input; } }

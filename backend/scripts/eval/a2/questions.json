@@ -1,6 +1,6 @@
 {
-  "version": 4,
-  "about": "Question design v4 for the Assignment 02 pilot (ECE 2514): the case design with follow-ups that need the student's own code (a student who knows the spec but has not read their code cannot answer them). Follow-up types: what-if output, what-if state, predict on buggy code (cases 2 and 4 keep debug, which line and the smaller logic question). The old predict/tracing rotation, the standalone tracing question, the predict on right code and the smaller code step are no longer asked; their data (rotation, tracingQuestion, tracing, refStops, case3Question) stays only because the older eval scripts read it. Every student gets the same LOGIC main question per function (correct = the spec answer, from the reference). What happens next depends on two things: whether the logic answer is right, and whether the student's own code is right for that function (codeRight: it gives the spec answer on every safe candidate input of the import record). Case 1 = logic right, code right; case 2 = logic right, code wrong; case 3 = logic wrong, code right; case 4 = logic wrong, code wrong. Up to 2 follow-ups per function, all about the student's code. Fields \"spec\" and \"key\" of the main and small questions and \"spec\"/\"refStops\" of the inputs are computed by running the reference (compute-keys.js, run-all.js); do not edit them by hand.",
+  "version": 5,
+  "about": "Question design v5 for the Assignment 02 pilot (ECE 2514): the case design with follow-ups that need the student's own code (a student who knows the spec but has not read their code cannot answer them). Follow-up types: what-if output, what-if state, predict on buggy code (case 2 keeps debug and a what-would-you-change question answered in words; case 4 starts with a step question on the main input, graded against the spec). The old predict/tracing rotation, the standalone tracing question, the predict on right code and the smaller code step are no longer asked; their data (rotation, tracingQuestion, tracing, refStops, case3Question) stays only because the older eval scripts read it. Every student gets the same LOGIC main question per function (correct = the spec answer, from the reference). What happens next depends on two things: whether the logic answer is right, and whether the student's own code is right for that function (codeRight: it gives the spec answer on every safe candidate input of the import record). Case 1 = logic right, code right; case 2 = logic right, code wrong; case 3 = logic wrong, code right; case 4 = logic wrong, code wrong. Up to 2 follow-ups per function, all about the student's code. Fields \"spec\" and \"key\" of the main and small questions and \"spec\"/\"refStops\" of the inputs are computed by running the reference (compute-keys.js, run-all.js); do not edit them by hand.",
   "placeholders": "What-if output = caseTemplates.whatIf with {line} {function} {oldLine} {newLine} and functions[fn].whatIfTail with {input}. What-if state = caseTemplates.whatIfState with {line} {function} {oldLine} {newLine} {breakpoint} {input} {kth} {expression}. Predict on buggy code = functions[fn].predict.question with {input}, then caseTemplates.predictBuggy. Case 2: caseTemplates.debug with {function} {output} {input} {spec}, then caseTemplates.change. Case 4 follow-up 1: functions[fn].small.question. followUpInputs[fn]: the inputs that exercise an edge, in the order the plan tries them for the what-if questions (they are inputs of standardInputs or targetInputs).",
   "tracingQuestion": "You put a breakpoint on line {line} and run {function} on {input}. When it stops for the {kth} time, {what}?",
   "compileErrorQuestion": "Your {function} doesn't compile. The compiler points to line {line}. What is wrong on that line, and how would you fix it?",
@@ -72,16 +72,11 @@
           "display": "the vector {1, 2, 3, 4, 5}"
         },
         "spec": "[5, 4, 3, 2, 1]",
-        "key": "2"
+        "key": "2",
+        "codeComparable": false
       },
-      "small": {
-        "question": "To reverse {1, 2, 3} in place, how many swaps are needed?",
-        "input": {
-          "cmd": "reverseList 1 2 3",
-          "display": "the vector {1, 2, 3}"
-        },
-        "spec": "[3, 2, 1]",
-        "key": "1"
+      "step": {
+        "question": "Start with {input}. {swaps} What does the list look like now?"
       },
       "case3Question": "How many swaps does your reverseList make on {1, 2, 3, 4, 5}?",
       "whatIfTail": "what would the vector hold after your reverseList runs on {input}?"
@@ -164,14 +159,8 @@
         "spec": "[\"\", \"a\", \"\", \"b\"]",
         "key": "\"\", \"a\", \"\", \"b\""
       },
-      "small": {
-        "question": "What does splitString return for \",a\" with delimiter ','?",
-        "input": {
-          "cmd": "splitString , ,a",
-          "display": "the string \",a\" with delimiter ','"
-        },
-        "spec": "[\"\", \"a\"]",
-        "key": "\"\", \"a\""
+      "step": {
+        "question": "Reading {input} from left to right, a new piece ends at each delimiter. Which pieces have you found when you reach the {nth} delimiter?"
       },
       "case3Question": "What does your splitString return for \",a,,b\" with delimiter ','?",
       "whatIfTail": "what would your splitString return for {input}?"
@@ -248,14 +237,8 @@
         "spec": "1",
         "key": "1"
       },
-      "small": {
-        "question": "What does playCraps return for {3, 4}?",
-        "input": {
-          "cmd": "playCraps 3 4",
-          "display": "the dice values {3, 4}"
-        },
-        "spec": "0",
-        "key": "0"
+      "step": {
+        "question": "For {input}, what is the sum of the first two dice, and does that end the game, or set a point?"
       },
       "case3Question": "What does your playCraps return for {2, 2, 3, 4}?",
       "whatIfTail": "what would your playCraps return for {input}?"
@@ -320,14 +303,8 @@
         "spec": "2",
         "key": "2"
       },
-      "small": {
-        "question": "What is the mode of {2, 5, 2}?",
-        "input": {
-          "cmd": "mode 2 5 2",
-          "display": "the numbers {2, 5, 2}"
-        },
-        "spec": "2",
-        "key": "2"
+      "step": {
+        "question": "For {input}, how many times does the most frequent value appear?"
       },
       "case3Question": "What does your mode return for {5, 2, 5, 2, 9}?",
       "whatIfTail": "what would your mode return for {input}?"
@@ -357,7 +334,7 @@
   "valueHint": "Write each piece in double quotes, for example \"x\", \"y\". Write an empty piece as \"\".",
   "caseTemplates": {
     "debug": "Your {function} returns {output} for {input}. Why does it give that instead of {spec}?",
-    "change": "Which line would you change, and how?",
+    "change": "What would you change in your code so it gives the right answer? Explain in words. You do not need to write code.",
     "whatIf": "Suppose line {line} of your {function} were changed from `{oldLine}` to `{newLine}`. With that change, {tail}",
     "whatIfState": "Suppose line {line} of your {function} were changed from `{oldLine}` to `{newLine}`. You put a breakpoint on line {breakpoint} and run the changed {function} on {input}. When it stops for the {kth} time, what is {expression}?",
     "predictBuggy": "This question is about how your code behaves, not what the assignment asks for.",

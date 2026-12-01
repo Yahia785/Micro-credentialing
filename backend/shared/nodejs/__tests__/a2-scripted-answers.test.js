@@ -68,7 +68,10 @@ describe('scripted answers', () => {
     expect(kinds.has('smallStep')).toBe(false);
     expect(kinds.has('tracing')).toBe(false);
     expect(kinds.has('predict')).toBe(false);
-    expect([...kinds].sort()).toEqual(expect.arrayContaining(['whatIf', 'whatIfState', 'predictBuggy', 'smallLogic', 'debug', 'change']));
+    expect(kinds.has('smallLogic')).toBe(false);
+    expect([...kinds].sort()).toEqual(expect.arrayContaining(['whatIf', 'whatIfState', 'predictBuggy', 'stepQuestion', 'debug', 'change']));
+    // the case 2 "what would you change" answers are in words (no line number)
+    all.filter((p) => p.case === 2).forEach((p) => p.steps.filter((st) => st.kind === 'change').forEach((st) => expect(st.asks).toBe('What would you change in your code so it gives the right answer? Explain in words. You do not need to write code.')));
     expect(JSON.stringify(all)).not.toContain('intent');
   });
 

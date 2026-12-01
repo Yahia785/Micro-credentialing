@@ -1,8 +1,7 @@
 // The what-if STATE question: "Suppose line N of your f were changed from A to B. You put a breakpoint on line M and run the changed f on X.
 // When it stops for the Kth time, what is <expression>?" The expression carries state across the iterations of a loop of THEIR code (see
-// state-vars.js), K is at least 2, and the value is the one BEFORE line M runs, read from a real run of the changed copy in Docker. A pair
-// is better when the value at the Kth stop differs from the value in the unchanged code (the change shows in the answer) and always needs a
-// value that is not the one of the first stop (the state really moves).
+// state-vars.js), K is at least 2, and the value is the one BEFORE line M runs, read from a real run of the changed copy in Docker. The value at the Kth stop must differ from the value in the unchanged code on the same input and stop (the change shows in the answer),
+// and from the value of the first stop (the state really moves).
 const harness = require('../../../shared/nodejs/services/harness-builder');
 const { stateCandidates } = require('./state-vars');
 
@@ -72,7 +71,6 @@ async function findState({ docker, parts, driver, code, fn, edit, inputs, candid
   // The lines run side by side; their results are then taken in order, with the same rules as one after the other.
   const ran = await Promise.all(lines.map(runLine));
   const why = [];
-  let best = null;
   for (const { cand, results, why: lineWhy } of ran) {
     why.push(...lineWhy);
     for (const { variable, changed, before } of results.values()) {
@@ -84,19 +82,15 @@ async function findState({ docker, parts, driver, code, fn, edit, inputs, candid
         if (values.length < 2 || values.some((v) => v === null)) { why.push(`line ${cand.line} ${variable.expr} on ${input.cmd}: stops ${values.length} time(s), K must be at least 2`); continue; }
         const b = before.get(input.cmd);
         const unchanged = b && !b.error && b.stdout === String(input.theirOutput).trim() ? b.stops.map((t) => valueOf(t, variable.label)) : null;
+        if (!unchanged) { why.push(`line ${cand.line} ${variable.expr} on ${input.cmd}: the code as it is did not run the same way`); continue; }
         for (let k = 2; k <= Math.min(values.length, MAX_K); k += 1) {
-          if (values[k - 1] === values[0]) continue;
-          const score = unchanged && unchanged[k - 1] !== values[k - 1] ? 2 : 1;
-          if (!best || score > best.score) {
-            best = { score, ok: true, line: cand.line, expression: variable.expr, label: variable.label, k, input, answer: values[k - 1], valueBeforeTheChange: unchanged && unchanged[k - 1] !== undefined ? unchanged[k - 1] : null, totalStops: values.length };
-          }
-          if (score === 2) break;
+          if (values[k - 1] === values[0] || unchanged[k - 1] == null || unchanged[k - 1] === values[k - 1]) continue;
+          return { ok: true, line: cand.line, expression: variable.expr, label: variable.label, k, input, answer: values[k - 1], valueBeforeTheChange: unchanged[k - 1], totalStops: values.length };
         }
-        if (best && best.score === 2) { const { score: _s, ...found } = best; return found; }
+        why.push(`line ${cand.line} ${variable.expr} on ${input.cmd}: no stop where the change shows in the value`);
       }
     }
   }
-  if (best) { const { score: _s, ...found } = best; return found; }
   return { ok: false, reason: `no breakpoint line and variable gave a value that moves (${why.slice(0, 3).join('; ') || 'nothing could be built'}${why.length > 3 ? '; ...' : ''})` };
 }
 
