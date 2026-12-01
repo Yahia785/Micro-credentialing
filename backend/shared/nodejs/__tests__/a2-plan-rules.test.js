@@ -1,16 +1,20 @@
-// The A2 plan, version 3 (the case design): which question each student gets, the keys, "their code is right", the rotation, and every case
-// branch prepared per function. No student data: the code is the reference solution's variants, the runs are a fake Docker.
+// The A2 plan, version 4 (the case design, every follow-up needs their own code): which question each student gets, the keys, "their code is right",
+// and every case branch prepared per function (what-if output, what-if state, predict on buggy code). No student data: the code is the reference
+// solution's variants, the runs are a fake Docker.
 const fs = require('fs');
 const path = require('path');
 const lib = '../../../scripts/a2-import/lib';
-const { assignForms, decideSlots, renderQuestion, functionState } = require(`${lib}/plan-rules`);
+const { decideSlots, renderQuestion, functionState } = require(`${lib}/plan-rules`);
 const { buildPlan } = require(`${lib}/plan-build`);
 const { renderReview, summarize } = require(`${lib}/plan-review`);
 const { questionInputs } = require(`${lib}/reference`);
 const { candidateInputs } = require(`${lib}/inputs`);
-const { candidateEdits, findWhatIf } = require(`${lib}/what-if`);
+const { candidateEdits, findChanges } = require(`${lib}/what-if`);
+const { stateCandidates } = require(`${lib}/state-vars`);
+const { findState, valueOf } = require(`${lib}/what-if-state`);
 const { planForRecord } = require('../../../scripts/a2-import/plan');
 const { keyFrom } = require('../../../scripts/eval/a2/compute-keys');
+const { makeFakeDocker } = require('./helpers/a2-plan-fakes');
 
 const A2 = path.join(__dirname, '../../../scripts/eval/a2');
 const questions = JSON.parse(fs.readFileSync(path.join(A2, 'questions.json'), 'utf8'));
@@ -42,27 +46,21 @@ function setOutput(record, cmd, output, extra = {}) {
   return record;
 }
 
-describe('assignForms (the rotation)', () => {
-  test('sorted by importId, alternating A, B, A, B; records without code get no form', () => {
-    const records = [{ importId: 'c', status: 'ok' }, { importId: 'a', status: 'ok' }, { importId: 'x', status: 'no_version_before_deadline' }, { importId: 'b', status: 'nothing_compiles' }, { importId: 'd', status: 'file_does_not_compile' }];
-    const forms = assignForms(records);
-    expect([...forms.entries()]).toEqual([['a', 'A'], ['b', 'B'], ['c', 'A'], ['d', 'B']]);
-    expect(forms.has('x')).toBe(false);
-  });
-
-  test('split evenly, and the types of the two forms are opposite', () => {
-    const records = Array.from({ length: 12 }, (_, i) => ({ importId: `i${String(i).padStart(2, '0')}`, status: 'ok' }));
-    const counts = [...assignForms(records).values()].reduce((m, f) => ({ ...m, [f]: (m[f] || 0) + 1 }), {});
-    expect(counts).toEqual({ A: 6, B: 6 });
-    expect(questions.rotation.A).toEqual({ reverseList: 'predict', splitString: 'tracing', playCraps: 'predict' });
-    ['reverseList', 'splitString', 'playCraps'].forEach((fn) => expect(questions.rotation.B[fn]).not.toBe(questions.rotation.A[fn]));
-  });
-
-  test('the M4 forms and fixed follow-ups are gone from questions.json, with a note', () => {
-    expect(questions.version).toBe(3);
+describe('questions.json, version 4', () => {
+  test('is version 4, without the M4 forms and fixed follow-ups, with the new templates and the edge inputs of the what-if questions', () => {
+    expect(questions.version).toBe(4);
     expect(questions).not.toHaveProperty('forms');
     expect(questions).not.toHaveProperty('fixedFollowUps');
     expect(questions.replaced).toContain('Nov 23');
+    expect(questions.caseTemplates.whatIfState).toContain('When it stops for the {kth} time, what is {expression}?');
+    expect(questions.caseTemplates.predictBuggy).toBe('This question is about how your code behaves, not what the assignment asks for.');
+    FNS.forEach((fn) => questions.followUpInputs[fn].forEach((cmd) => expect(reference.inputs[cmd]).toBeDefined()));
+  });
+
+  test('there is no rotation in the plan any more: no form, no predict/tracing types', async () => {
+    const plan = await build();
+    expect(plan).not.toHaveProperty('form');
+    expect(JSON.stringify(plan)).not.toMatch(/"type":"(tracing|predict|smallStep)"/);
   });
 });
 
@@ -121,22 +119,20 @@ describe('the main questions and their keys', () => {
 });
 
 describe('decideSlots', () => {
-  const slotsOf = (record, form = 'A') => decideSlots({ record, rotation: questions.rotation[form] });
-  const kinds = (r) => r.slots.map((s) => `${s.slot}:${s.function}:${s.kind}:${s.type}`);
+  const slotsOf = (record) => decideSlots({ record });
+  const kinds = (r) => r.slots.map((s) => `${s.slot}:${s.function}:${s.kind}`);
 
-  test('every function that compiles gets its logic main question, with the rotation type of its form', () => {
-    expect(kinds(slotsOf(okRecord(), 'A'))).toEqual(['reverseList:reverseList:logic:predict', 'splitString:splitString:logic:tracing', 'playCraps:playCraps:logic:predict']);
-    expect(kinds(slotsOf(okRecord(), 'B'))).toEqual(['reverseList:reverseList:logic:tracing', 'splitString:splitString:logic:predict', 'playCraps:playCraps:logic:tracing']);
+  test('every function that compiles gets its logic main question', () => {
+    expect(kinds(slotsOf(okRecord()))).toEqual(['reverseList:reverseList:logic', 'splitString:splitString:logic', 'playCraps:playCraps:logic']);
     expect(slotsOf(okRecord()).slots.every((s) => s.followUps)).toBe(true);
   });
 
-  test('mode replaces a function that is completely missing, and takes its place and its rotation type', () => {
+  test('mode replaces a function that is completely missing, and takes its place', () => {
     const record = okRecord({ functions: { reverseList: fnState(), splitString: fnState({ present: false, compiles: false }), playCraps: fnState(), mode: fnState() } });
-    const a = slotsOf(record, 'A');
-    expect(kinds(a)).toEqual(['reverseList:reverseList:logic:predict', 'splitString:mode:logic:tracing', 'playCraps:playCraps:logic:predict']);
+    const a = slotsOf(record);
+    expect(kinds(a)).toEqual(['reverseList:reverseList:logic', 'splitString:mode:logic', 'playCraps:playCraps:logic']);
     expect(a.slots[1].replaces).toBe('splitString');
-    expect(a.notes[0]).toContain('splitString is missing: mode replaces it (tracing)');
-    expect(kinds(slotsOf(record, 'B'))[1]).toBe('splitString:mode:logic:predict');
+    expect(a.notes[0]).toContain('splitString is missing: mode replaces it');
   });
 
   test('a missing function with a missing mode has no question for the slot', () => {
@@ -146,7 +142,7 @@ describe('decideSlots', () => {
 
   test('a function that exists but does not compile gets a compile-error question and no follow-ups, never mode', () => {
     const record = okRecord({ status: 'file_does_not_compile', functions: { reverseList: fnState({ compilesAlone: true }), splitString: fnState({ compilesAlone: false, firstError: { line: 23, message: "expected ';'" } }), playCraps: fnState({ compilesAlone: true }), mode: fnState({ compilesAlone: true }) } });
-    const r = slotsOf(record, 'A');
+    const r = slotsOf(record);
     expect(r.slots[1]).toMatchObject({ kind: 'compileError', function: 'splitString', line: 23, message: "expected ';'", followUps: false });
     expect(r.slots[1].replaces).toBeUndefined();
   });
@@ -159,7 +155,7 @@ describe('decideSlots', () => {
 
   test('an error outside the functions replaces the first logic question (no follow-ups) and says which function', () => {
     const record = okRecord({ status: 'file_does_not_compile', outsideFunctionsError: { line: 78, message: 'expected primary-expression' }, functions: { reverseList: fnState({ compilesAlone: true }), splitString: fnState({ compilesAlone: true }), playCraps: fnState({ compilesAlone: true }), mode: fnState({ compilesAlone: true }) } });
-    const r = slotsOf(record, 'A');
+    const r = slotsOf(record);
     expect(r.slots[0]).toMatchObject({ kind: 'compileErrorOutside', replacedFunction: 'reverseList', line: 78, followUps: false });
     expect(r.slots[1]).toMatchObject({ kind: 'logic', followUps: true });
     expect(r.notes.join(' ')).toContain('replaces the reverseList question');
@@ -167,12 +163,12 @@ describe('decideSlots', () => {
 
   test('nothing compiles: the first function gets a compile-error question, the other two keep their logic main questions with no follow-ups', () => {
     const record = okRecord({ status: 'nothing_compiles', functions: { reverseList: fnState({ compilesAlone: false, firstError: { line: 4, message: 'x' } }), splitString: fnState({ compilesAlone: false }), playCraps: fnState({ compilesAlone: false }), mode: fnState({ compilesAlone: false }) } });
-    const r = slotsOf(record, 'B');
+    const r = slotsOf(record);
     expect(r.slots.map((s) => `${s.function}:${s.kind}:${s.followUps}`)).toEqual(['reverseList:compileError:false', 'splitString:logic:false', 'playCraps:logic:false']);
   });
 
   test('statuses without code have no plan', () => {
-    expect(decideSlots({ record: { status: 'no_version_before_deadline' }, rotation: questions.rotation.A }).noPlan).toContain('no code');
+    expect(decideSlots({ record: { status: 'no_version_before_deadline' } }).noPlan).toContain('no code');
   });
 
   test('functionState', () => {
@@ -183,41 +179,25 @@ describe('decideSlots', () => {
 });
 
 describe('the question texts', () => {
-  test('main, small, case 3, debug, change, what-if, tracing, predict and compile errors, exactly as the student sees them', () => {
+  test('main, small, debug, change, what-if output, what-if state, predict on buggy code and compile errors, exactly as the student sees them', () => {
     expect(renderQuestion(questions, 'main', { function: 'playCraps' })).toBe('What does playCraps return for {2, 2, 3, 4}?');
     expect(renderQuestion(questions, 'small', { function: 'reverseList' })).toBe('To reverse {1, 2, 3} in place, how many swaps are needed?');
-    expect(renderQuestion(questions, 'case3', { function: 'reverseList' })).toBe('How many swaps does your reverseList make on {1, 2, 3, 4, 5}?');
-    expect(renderQuestion(questions, 'case3', { function: 'splitString' })).toBe('What does your splitString return for ",a,,b" with delimiter \',\'?');
     expect(renderQuestion(questions, 'debug', { function: 'reverseList', output: '[3, 5, 8]', display: 'the vector {3, 5, 8}', spec: '[8, 5, 3]' })).toBe('Your reverseList returns [3, 5, 8] for the vector {3, 5, 8}. Why does it give that instead of [8, 5, 3]?');
     expect(renderQuestion(questions, 'change', {})).toBe('Which line would you change, and how?');
     expect(renderQuestion(questions, 'whatIf', { function: 'reverseList', line: 5, oldLine: 'int right = n - 1;', newLine: 'int right = n - 2;', display: 'the vector {1, 2, 3}' }))
       .toBe('Suppose line 5 of your reverseList were changed from `int right = n - 1;` to `int right = n - 2;`. With that change, what would the vector hold after your reverseList runs on the vector {1, 2, 3}?');
-    expect(renderQuestion(questions, 'predict', { function: 'splitString', display: 'the string "a,b" with delimiter \',\'' })).toBe('What does your splitString return for the string "a,b" with delimiter \',\'?');
-    expect(renderQuestion(questions, 'tracing', { function: 'reverseList', line: 7, display: 'the vector {1, 2, 3}', k: 2 })).toBe('You put a breakpoint on line 7 and run reverseList on the vector {1, 2, 3}. When it stops for the 2nd time, which two numbers are about to be swapped?');
+    expect(renderQuestion(questions, 'whatIfState', { function: 'splitString', line: 15, oldLine: 'start = pos + 1;', newLine: 'start = pos + 2;', breakpoint: 14, display: 'the string "a,b,c" with delimiter \',\'', k: 2, expression: 'start' }))
+      .toBe('Suppose line 15 of your splitString were changed from `start = pos + 1;` to `start = pos + 2;`. You put a breakpoint on line 14 and run the changed splitString on the string "a,b,c" with delimiter \',\'. When it stops for the 2nd time, what is start?');
+    expect(renderQuestion(questions, 'predictBuggy', { function: 'splitString', display: 'the string "a,b" with delimiter \',\'' })).toBe('What does your splitString return for the string "a,b" with delimiter \',\'? This question is about how your code behaves, not what the assignment asks for.');
+    expect(renderQuestion(questions, 'predictBuggy', { function: 'reverseList', display: 'the vector {3, 5, 8}' })).toBe('What would the vector hold after your reverseList runs on the vector {3, 5, 8}? This question is about how your code behaves, not what the assignment asks for.');
     expect(renderQuestion(questions, 'compileError', { function: 'splitString', line: 23 })).toBe("Your splitString doesn't compile. The compiler points to line 23. What is wrong on that line, and how would you fix it?");
     expect(renderQuestion(questions, 'compileErrorOutside', { line: 78 })).toBe("Your code doesn't compile. The compiler points to line 78. What is wrong on that line, and how would you fix it?");
     expect(questions.clarify).toBe('Can you give the exact result?');
   });
 });
 
-// A fake docker. A trace program prints three stops (and the same output as the plain run); a changed copy (what-if) prints `changed <cmd>`
-// unless `whatIf` says otherwise. Nothing else is run for a plan.
-function fakeDocker({ compileFails = () => false, whatIf = (cmd) => ({ code: 0, stdout: `changed ${cmd}\n`, san: { code: 0, stderr: '' } }) } = {}) {
-  return {
-    runPlain: jest.fn(async ({ source, cmds }) => {
-      if (compileFails(source)) return { compile: { ok: false, errors: 'error' }, runs: [] };
-      const marker = (/@@TRACE-[0-9a-f]+@@/.exec(source) || [])[0];
-      if (!marker) throw new Error('a plan must not run a plain copy');
-      return { compile: { ok: true }, runs: cmds.map((cmd) => ({ code: 0, stdout: `${reference.inputs[cmd].spec}\n`, stderr: `${marker}\t1\ta=1\n${marker}\t2\ta=2\n${marker}\t3\ta=3\n` })) };
-    }),
-    runInputs: jest.fn(async ({ cmds }) => ({
-      sanCompile: { ok: true }, plainCompile: { ok: true },
-      runs: cmds.map((cmd) => { const r = whatIf(cmd); return { san: r.san, plain: { code: r.code, stdout: r.stdout } }; }),
-    })),
-    cleanup: jest.fn(),
-  };
-}
-const build = (over) => buildPlan({ record: okRecord(), code: V01, studentHeader: null, form: 'A', assets: { officialHeader, driver, questions }, reference, docker: fakeDocker(), ...over });
+const fakeDocker = makeFakeDocker({ base: V01, reference });
+const build = (over) => buildPlan({ record: okRecord(), code: V01, studentHeader: null, assets: { officialHeader, driver, questions }, reference, docker: fakeDocker(), ...over });
 
 describe('codeRight', () => {
   test('true when their code gives the spec answer on every safe candidate input', async () => {
@@ -259,90 +239,95 @@ describe('codeRight', () => {
   });
 });
 
-describe('the rotation and case 1', () => {
-  test('form A: predict, tracing, predict; form B: the opposite. Follow-up 1 is on a standard or edge input that is not the main input', async () => {
-    const a = await build({ form: 'A' });
-    const b = await build({ form: 'B' });
-    expect(a.questions.map((q) => q.cases.case1.followUp1.type)).toEqual(['predict', 'tracing', 'predict']);
-    expect(b.questions.map((q) => q.cases.case1.followUp1.type)).toEqual(['tracing', 'predict', 'tracing']);
-    for (const q of [...a.questions, ...b.questions]) {
+describe('case 1: what-if output, then what-if state on a different line', () => {
+  test('follow-up 1 is a what-if output on a standard or edge input that is not the main input, and the edge inputs of questions.json come first', async () => {
+    const plan = await build();
+    for (const q of plan.questions) {
       const f = q.cases.case1.followUp1;
+      expect(f.type).toBe('whatIf');
       expect(f.input.cmd).not.toBe(q.mainInput.cmd);
       expect(['standard', 'target']).toContain(reference.inputs[f.input.cmd].group);
+      expect(f.input.cmd).toBe(questions.followUpInputs[q.function][0]);
     }
   });
 
-  test('predict: the question from the function\'s template, the answer is their own output', async () => {
-    const plan = await build({ form: 'A' });
+  test('the what-if shows the whole old and new line, with the answer from the changed copy and their output before the change', async () => {
+    const plan = await build();
     const f = plan.questions[0].cases.case1.followUp1;
-    expect(f).toMatchObject({ type: 'predict', answerType: 'code', answer: '[50, 40, 30, 20, 10]', text: 'What would the vector hold after your reverseList runs on the vector {10, 20, 30, 40, 50}?' });
-  });
-
-  test('tracing: names the line, K is a real stop, the answer is their own trace, with the flag against the reference', async () => {
-    const plan = await build({ form: 'A' });
-    const f = plan.questions[1].cases.case1.followUp1;
-    expect(f).toMatchObject({ type: 'tracing', k: 2, totalStops: 3, answer: 'a=2', answerType: 'code', traceDiffersFromReference: true });
-    expect(f.text).toMatch(/^You put a breakpoint on line \d+ and run splitString on the string "a,b,c" with delimiter ','\. When it stops for the 2nd time, what piece is about to be added\?$/);
-    expect(f.lineText).toContain('parts.push_back(current);');
-    expect(f.variables).toEqual([{ name: 'piece', expr: 'current' }]);
-  });
-
-  test('follow-up 2 is a what-if that shows the whole old and new line, with the answer from the changed copy', async () => {
-    const plan = await build({ form: 'A' });
-    const f = plan.questions[0].cases.case1.followUp2;
     expect(f).toMatchObject({ type: 'whatIf', answerType: 'code', answer: expect.stringMatching(/^changed reverseList /) });
     expect(f.text).toBe(`Suppose line ${f.line} of your reverseList were changed from \`${f.oldLine}\` to \`${f.newLine}\`. With that change, what would the vector hold after your reverseList runs on ${f.input.display}?`);
     expect(f.oldLine).not.toBe(f.newLine);
     expect(V01.split('\n')[f.line - 1].trim()).toBe(f.oldLine);
-    expect(plan.questions[0].cases.case1.followUp2.theirOutputBeforeTheChange).toBe(reference.inputs[f.input.cmd].spec);
+    expect(f.theirOutputBeforeTheChange).toBe(reference.inputs[f.input.cmd].spec);
   });
 
-  test('with no safe what-if, follow-up 2 is the other type, and says why', async () => {
-    const docker = fakeDocker({ whatIf: () => ({ code: 0, stdout: '[50, 40, 30, 20, 10]\n', san: { code: 0, stderr: 'ERROR: AddressSanitizer: heap-buffer-overflow' } }) });
-    const plan = await build({ form: 'A', docker });
-    const [q1, q2] = plan.questions;
-    expect(q1.cases.case1.followUp2).toMatchObject({ type: 'tracing', whatIfSkipped: expect.stringContaining('sanitizer') });
-    expect(q2.cases.case1.followUp2).toMatchObject({ type: 'predict', whatIfSkipped: expect.any(String) });
-    // the what-if was not used, and nothing the sanitizer rejected is in the plan
-    plan.questions.forEach((q) => expect(q.cases.case1.followUp2.type).not.toBe('whatIf'));
+  test('follow-up 2 is a what-if state on a different line: a breakpoint in a loop, a variable of their own code, K at least 2, the value from the changed copy', async () => {
+    const plan = await build();
+    for (const q of plan.questions) {
+      const f1 = q.cases.case1.followUp1;
+      const f2 = q.cases.case1.followUp2;
+      expect(f2).toMatchObject({ type: 'whatIfState', answerType: 'code', k: 2, answer: '20', valueBeforeTheChange: '2' });
+      expect(f2.line).not.toBe(f1.line);
+      expect(f2.sameChangeAsFollowUp1).toBeUndefined();
+      expect(f2.text).toBe(`Suppose line ${f2.line} of your ${q.function} were changed from \`${f2.oldLine}\` to \`${f2.newLine}\`. You put a breakpoint on line ${f2.breakpoint} and run the changed ${q.function} on ${f2.input.display}. When it stops for the 2nd time, what is ${f2.expression}?`);
+      // the expression and the lines are in THEIR function
+      const lines = V01.split('\n');
+      expect(lines[f2.line - 1].trim()).toBe(f2.oldLine);
+      expect(lines.join('\n')).toContain(f2.expression.replace(/\.size\(\)$/, ''));
+      expect(stateCandidates(V01, q.function).map((c) => c.line)).toContain(f2.breakpoint);
+    }
   });
 
-  test('a tracing line that needs manual (and has no override) changes follow-up 1 to predict and says why; follow-up 2 then cannot be tracing', async () => {
-    const docker = fakeDocker({ whatIf: () => ({ code: 0, stdout: 'same\n', san: { code: 0, stderr: '' } }) });
-    const plan = await build({ form: 'A', code: V10, docker });
-    const c1 = plan.questions[1].cases.case1;
-    expect(c1.followUp1).toMatchObject({ type: 'predict', typeChanged: { from: 'tracing', to: 'predict', reason: expect.stringContaining('needs manual') } });
-    expect(plan.log.join(' ')).toContain('splitString: follow-up 1 changed from tracing to predict');
+  test('with only one usable change, follow-up 2 is the what-if state of the same change, and the log says so', async () => {
+    const first = await build();
+    const line = first.questions[0].cases.case1.followUp1.line;
+    const only = (cmd, at) => (at === line ? { code: 0, stdout: `changed ${cmd}\n`, san: { code: 0, stderr: '' } } : { code: 0, stdout: `${reference.inputs[cmd].spec}\n`, san: { code: 0, stderr: '' } });
+    const plan = await build({ docker: fakeDocker({ whatIf: only }) });
+    const c1 = plan.questions[0].cases.case1;
+    expect(c1.followUp2).toMatchObject({ type: 'whatIfState', line, sameChangeAsFollowUp1: true });
+    expect(plan.log.join(' ')).toContain('reverseList: case 1 follow-up 2 uses the same change as follow-up 1');
   });
 
-  test('an override sets the line, the variables and K, and is applied again on a re-run', async () => {
-    const overrides = { reverseList: { pauseLine: 7, variables: [{ name: 'left number', expr: 'vec[left]' }, { name: 'right number', expr: 'vec[right]' }], k: 1 } };
-    const first = await build({ form: 'B', overrides });
-    const f = first.questions[0].cases.case1.followUp1;
-    expect(f).toMatchObject({ type: 'tracing', line: 7, k: 1, overridden: true });
-    expect(f.text).toContain('line 7');
-    const again = await build({ form: 'B', overrides });
-    expect(again.questions[0].cases.case1.followUp1).toMatchObject({ line: 7, k: 1 });
-    const bad = await build({ form: 'B', overrides: { reverseList: { pauseLine: 1, variables: [{ name: 'x', expr: 'vec[0]' }] } } });
-    expect(bad.questions[0].cases.case1.followUp1.typeChanged.reason).toContain('refused');
-    const tooBig = await build({ form: 'B', overrides: { reverseList: { k: 9 } } });
-    expect(tooBig.questions[0].cases.case1.followUp1.typeChanged.reason).toContain('K=9');
+  test('with no usable change, both follow-ups are marked "needs manual" and never replaced by a question the spec could answer', async () => {
+    const same = (cmd) => ({ code: 0, stdout: `${reference.inputs[cmd].spec}\n`, san: { code: 0, stderr: '' } });
+    const plan = await build({ docker: fakeDocker({ whatIf: same }) });
+    for (const q of plan.questions) {
+      expect(q.cases.case1.followUp1).toMatchObject({ type: 'whatIf', needsManual: true, unavailable: expect.any(String) });
+      expect(q.cases.case1.followUp2).toMatchObject({ type: 'whatIfState', needsManual: true });
+      expect(q.cases.case3.followUp1.needsManual).toBe(true);
+    }
+    expect(plan.log.join(' ')).toContain('case 1 follow-up 1 (whatIf) needs manual');
+    const md = renderReview([plan]);
+    expect(md).toContain('**NEEDS MANUAL**');
+    expect(md).toMatch(/Follow-ups that need manual: \d+: /);
   });
 
-  test('a trace that changes the program\'s output is a system error and changes the type', async () => {
-    const docker = fakeDocker();
-    const real = docker.runPlain.getMockImplementation();
-    docker.runPlain.mockImplementation(async (args) => { const r = await real(args); r.runs.forEach((x) => { x.stdout = 'different\n'; }); return r; });
-    const plan = await build({ form: 'A', docker });
-    expect(plan.questions[1].cases.case1.followUp1.typeChanged.reason).toContain('instrumentation changed behavior');
+  test('a sanitizer report makes a change unusable', async () => {
+    const dirty = (cmd) => ({ code: 0, stdout: `changed ${cmd}\n`, san: { code: 0, stderr: 'ERROR: AddressSanitizer: heap-buffer-overflow' } });
+    const plan = await build({ docker: fakeDocker({ whatIf: dirty }) });
+    plan.questions.forEach((q) => expect(q.cases.case1.followUp1).toMatchObject({ needsManual: true, unavailable: expect.stringContaining('sanitizer') }));
   });
 
-  test('mode replaces a missing function with its own answers and the type of the function it replaces', async () => {
+  test('a variable that does not trace, or a trace that changes the output, leaves follow-up 2 as "needs manual" with the reason; follow-up 1 stays', async () => {
+    const docker = fakeDocker({ compileFails: (source) => source.includes('@@TRACE') });
+    const plan = await build({ docker });
+    plan.questions.forEach((q) => {
+      expect(q.cases.case1.followUp1.type).toBe('whatIf');
+      expect(q.cases.case1.followUp2).toMatchObject({ type: 'whatIfState', needsManual: true });
+    });
+    const real = fakeDocker();
+    const impl = real.runPlain.getMockImplementation();
+    real.runPlain.mockImplementation(async (args) => { const r = await impl(args); r.runs.forEach((x) => { x.stdout = 'different\n'; }); return r; });
+    const changedOutput = await build({ docker: real });
+    expect(changedOutput.questions[0].cases.case1.followUp2).toMatchObject({ needsManual: true, unavailable: expect.stringContaining('instrumentation changed behavior') });
+  });
+
+  test('mode replaces a missing function and gets its own what-if questions', async () => {
     const record = okRecord({ functions: { reverseList: fnState(), splitString: fnState({ present: false, compiles: false }), playCraps: fnState(), mode: fnState() } });
-    const plan = await build({ record, form: 'A' });
+    const plan = await build({ record });
     expect(plan.questions[1]).toMatchObject({ slot: 'splitString', function: 'mode', replaces: 'splitString', kind: 'logic', text: 'What is the mode of {5, 2, 5, 2, 9}?', answerKey: '2' });
-    expect(plan.questions[1].cases.case1.followUp1.type).toBe('tracing');
-    expect(plan.questions[1].cases.case1.followUp1.text).toContain('run mode on');
+    expect(plan.questions[1].cases.case1.followUp1.text).toContain('your mode');
+    expect(plan.questions[1].cases.case1.followUp2.type).toBe('whatIfState');
   });
 });
 
@@ -372,73 +357,105 @@ describe('case 2: logic right, their code wrong', () => {
 });
 
 describe('case 3: logic wrong, their code right', () => {
-  test('follow-up 1 asks what their code gives on the main input; the answer is their own output; follow-up 2 is the smaller code step', async () => {
-    const plan = await build({ form: 'A' });
-    const [rev, split, craps] = plan.questions.map((q) => q.cases.case3);
-    expect(split.followUp1).toMatchObject({ type: 'predict', text: 'What does your splitString return for ",a,,b" with delimiter \',\'?', answer: '["", "a", "", "b"]', answerBasis: 'their output on the main input', answerType: 'code' });
-    expect(craps.followUp1).toMatchObject({ text: 'What does your playCraps return for {2, 2, 3, 4}?', answer: '1' });
-    // reverseList asks for swaps: the number of times their swap line runs on the main input (3 stops in the fake)
-    expect(rev.followUp1).toMatchObject({ text: 'How many swaps does your reverseList make on {1, 2, 3, 4, 5}?', answer: '3', answerBasis: expect.stringContaining('runs 3 times') });
-    expect(rev.followUp2).toMatchObject({ type: 'smallStep', agentWritten: true });
+  test('follow-up 1 is a what-if output on the MAIN input; follow-up 2 a what-if state on a different line', async () => {
+    const plan = await build();
+    for (const q of plan.questions) {
+      const { followUp1: f1, followUp2: f2 } = q.cases.case3;
+      expect(f1).toMatchObject({ type: 'whatIf', input: { cmd: q.mainInput.cmd } });
+      expect(f2).toMatchObject({ type: 'whatIfState', k: 2 });
+      expect(f2.line).not.toBe(f1.line);
+    }
   });
 
-  test('when the main input did not run cleanly, follow-up 1 says so instead of guessing', async () => {
+  test('when the main input did not run cleanly, both follow-ups say so and need manual', async () => {
     const record = okRecord();
     const main = record.inputs.find((i) => i.cmd === 'playCraps 2 2 3 4');
     Object.assign(main, { excludeFromQuestions: true, excludeReason: 'sanitizer: sanitizer' });
     const plan = await build({ record });
-    expect(plan.questions[2].cases.case3.followUp1.unavailable).toContain('main input did not run cleanly');
+    expect(plan.questions[2].cases.case3.followUp1).toMatchObject({ needsManual: true, unavailable: expect.stringContaining('main input did not run cleanly') });
+    expect(plan.questions[2].cases.case3.followUp2.needsManual).toBe(true);
   });
 });
 
 describe('case 4: logic wrong, their code wrong', () => {
-  test('follow-up 1 is the smaller logic question with its key from the reference; follow-up 2 is the smaller code step', async () => {
-    const plan = await build({ record: setOutput(okRecord(), 'splitString , a,b,c', '["a", "b"]'), code: V01 });
+  const wrongSplit = () => setOutput(okRecord(), 'splitString , a,b,c', '["a", "b"]');
+
+  test('follow-up 1 is the smaller logic question with its key from the reference; follow-up 2 asks what THEIR code returns where it differs from the spec', async () => {
+    const plan = await build({ record: wrongSplit(), code: V01 });
     const c4 = plan.questions[1].cases.case4;
     expect(c4.available).toBe(true);
     expect(c4.followUp1).toMatchObject({ type: 'smallLogic', text: 'What does splitString return for ",a" with delimiter \',\'?', answerKey: '"", "a"', answerType: 'logic' });
-    expect(c4.followUp2).toMatchObject({ type: 'smallStep', agentWritten: true });
+    expect(c4.followUp2).toMatchObject({ type: 'predictBuggy', answer: '["a", "b"]', specAnswer: '["a", "b", "c"]', answerType: 'code', input: { cmd: 'splitString , a,b,c' } });
+    expect(c4.followUp2.text).toBe('What does your splitString return for the string "a,b,c" with delimiter \',\'? This question is about how your code behaves, not what the assignment asks for.');
     expect(plan.questions[1].cases.case3.available).toBe(false);
+  });
+
+  test('the input is one where their output differs from the spec, never one where it agrees', async () => {
+    const record = wrongSplit();
+    setOutput(record, 'splitString , abc', '["abc"]');
+    const plan = await build({ record });
+    const f = plan.questions[1].cases.case4.followUp2;
+    expect(f.answer).not.toBe(f.specAnswer);
+  });
+
+  test('when no safe input shows the difference, follow-up 2 needs manual (never a question the spec could answer)', async () => {
+    const record = okRecord();
+    record.inputs.filter((i) => i.function === 'reverseList').forEach((i) => { i.excludeFromQuestions = true; });
+    const plan = await build({ record });
+    expect(plan.questions[0].cases.case4.followUp2).toMatchObject({ type: 'predictBuggy', needsManual: true, unavailable: expect.stringContaining('no safe input was run') });
+    expect(plan.log.join(' ')).toContain('reverseList: case 4 follow-up 2 (predictBuggy) needs manual');
   });
 });
 
-describe('the smaller-step material is private', () => {
-  test('real variable names and their values at the breakpoint line on the main input, stop by stop, marked private', async () => {
-    const plan = await build({ form: 'A' });
-    const m = plan.questions[1].cases.case3.followUp2.material;
-    expect(m).toMatchObject({ private: true, available: true, input: { cmd: 'splitString , ,a,,b' }, variables: [{ name: 'piece', expr: 'current' }], stops: ['a=1', 'a=2', 'a=3'] });
-    expect(m.forAgentOnly).toContain('student never sees');
-    expect(m.lineText).toContain('parts.push_back(current);');
+describe('the what-if state finder (state-vars.js and what-if-state.js)', () => {
+  test('finds loop lines and variables that carry state in THEIR code: counters, accumulators, partial results', () => {
+    const exprs = (code, fn) => stateCandidates(code, fn).flatMap((c) => c.variables.map((v) => v.expr));
+    expect(exprs(V01, 'reverseList')).toEqual(expect.arrayContaining(['left', 'right']));
+    expect(exprs(V01, 'splitString')).toEqual(expect.arrayContaining(['parts.size()']));
+    expect(exprs(V01, 'mode')).toEqual(expect.arrayContaining(['best', 'bestCount']));
+    expect(exprs(variant('v02-correct-b'), 'splitString')).toEqual(expect.arrayContaining(['start', 'pos']));
+    FNS.slice(0, 3).forEach((fn) => stateCandidates(V01, fn).forEach((c) => expect(c.variables.length).toBeLessThanOrEqual(3)));
   });
 
-  test('is never inside a question text, and the review says it is private', async () => {
-    const plan = await build({ form: 'A' });
-    const texts = [];
-    const collect = (c) => ['followUp1', 'followUp2'].forEach((k) => { if (c[k] && c[k].text) texts.push(c[k].text); });
-    plan.questions.forEach((q) => { texts.push(q.text); Object.values(q.cases).forEach(collect); });
-    const material = plan.questions.flatMap((q) => [q.cases.case3.followUp2.material, q.cases.case4.followUp2 && q.cases.case4.followUp2.material]).filter(Boolean);
-    expect(material.length).toBeGreaterThan(0);
-    material.forEach((m) => expect(m.private).toBe(true));
-    material.filter((m) => m.available).forEach((m) => m.stops.forEach((s) => texts.forEach((t) => expect(t).not.toContain(s))));
-    expect(renderReview([plan])).toContain('Private material, never shown to the student');
+  test('a variable declared inside the loop body is not state (it starts over in every iteration), and a function without a loop has no candidate', () => {
+    const code = ['int f(const vector<int>& v) {', '  int total = 0;', '  for (size_t i = 0; i < v.size(); i++) {', '    int twice = v[i] * 2;', '    total += twice;', '  }', '  return total;', '}', ''].join('\n');
+    const found = stateCandidates(code, 'f');
+    expect(found.flatMap((c) => c.variables.map((x) => x.expr))).not.toContain('twice');
+    expect(found.some((c) => c.variables.some((x) => x.expr === 'total'))).toBe(true);
+    expect(stateCandidates(['int g(int x) {', '  int y = x + 1;', '  return y;', '}', ''].join('\n'), 'g')).toEqual([]);
   });
 
-  test('says why there is none when the line cannot be found', async () => {
-    const plan = await build({ form: 'A', code: V10 });
-    expect(plan.questions[1].cases.case3.followUp2.material).toMatchObject({ private: true, available: false, reason: expect.stringContaining('needs manual') });
+  test('valueOf reads one variable of a stop', () => {
+    expect(valueOf('start=3, pos=7', 'pos')).toBe('7');
+    expect(valueOf('piece=""', 'piece')).toBe('""');
+    expect(valueOf('a=1', 'b')).toBeNull();
+  });
+
+  test('K is a stop after the first, the value must move, and it is better when it differs from the unchanged code', async () => {
+    const docker = fakeDocker();
+    const parts = { header: officialHeader, studentSource: V01 };
+    const edit = candidateEdits(V01, 'reverseList')[0];
+    const inputs = [{ cmd: 'reverseList 1 2 3 4', display: 'the vector {1, 2, 3, 4}', output: 'changed reverseList 1 2 3 4', theirOutput: reference.inputs['reverseList 1 2 3 4'].spec }];
+    const found = await findState({ docker, parts, driver, code: V01, fn: 'reverseList', edit, inputs });
+    expect(found).toMatchObject({ ok: true, k: 2, answer: '20', valueBeforeTheChange: '2' });
+    const flat = fakeDocker();
+    const real = flat.runPlain.getMockImplementation();
+    flat.runPlain.mockImplementation(async (args) => { const r = await real(args); r.runs.forEach((x) => { x.stderr = x.stderr.replace(/=\d+/g, '=5'); }); return r; });
+    expect(await findState({ docker: flat, parts, driver, code: V01, fn: 'reverseList', edit, inputs })).toMatchObject({ ok: false, reason: expect.stringContaining('value that moves') });
+    expect(await findState({ docker, parts, driver, code: V01, fn: 'reverseList', edit, inputs: [] })).toMatchObject({ ok: false });
   });
 });
 
 describe('never reveal outside case 2', () => {
-  const textsOf = (plan) => plan.questions.flatMap((q) => ['case1', 'case3', 'case4'].flatMap((name) => ['followUp1', 'followUp2'].map((k) => ({ q, name, f: q.cases[name][k] }))).filter(({ f }) => f && f.text));
+  const textsOf = (plan) => plan.questions.flatMap((q) => ['case1', 'case3', 'case4'].flatMap((name) => ['followUp1', 'followUp2'].map((k) => ({ q, name, f: q.cases[name][k] }))).filter(({ f }) => f && f.text && f.input));
   const without = (text, display) => String(text).split(display).join('');
 
   test('no follow-up of cases 1, 3 and 4 states the main answer, the spec answer or the code\'s output (the input itself may be shown)', async () => {
     const record = setOutput(okRecord(), 'splitString , a,b,c', '["a", "b"]');
-    for (const plan of [await build({ form: 'A' }), await build({ form: 'B' }), await build({ form: 'A', record, code: V01 })]) {
+    for (const plan of [await build(), await build({ record, code: V01 })]) {
       for (const { q, f } of textsOf(plan)) {
         const text = without(f.text, f.input.display);
-        const secrets = [q.answerKey, f.answer, f.specAnswer, f.theirOutputBeforeTheChange].filter((s) => typeof s === 'string' && s.length >= 3);
+        const secrets = [q.answerKey, f.answer, f.specAnswer, f.theirOutputBeforeTheChange, f.valueBeforeTheChange].filter((s) => typeof s === 'string' && s.length >= 3);
         secrets.forEach((secret) => expect(text).not.toContain(secret));
       }
     }
@@ -481,7 +498,7 @@ describe('compile groups', () => {
   test('nothing compiles: the first function gets a compile-error question, the other two their logic main questions only; nothing is run', async () => {
     const record = okRecord({ status: 'nothing_compiles', functions: { reverseList: fnState({ compilesAlone: false, firstError: { line: 4, message: 'expected primary-expression' } }), splitString: fnState({ compilesAlone: false, firstError: { line: 12, message: 'x' } }), playCraps: fnState({ compilesAlone: false }), mode: fnState({ compilesAlone: false }) } });
     const docker = fakeDocker();
-    const plan = await build({ record, form: 'B', docker });
+    const plan = await build({ record, docker });
     expect(plan.questions.map((q) => q.kind)).toEqual(['compileError', 'logic', 'logic']);
     expect(plan.questions[0]).toMatchObject({ function: 'reverseList', line: 4, answerKey: 'expected primary-expression' });
     expect(plan.questions[1]).toMatchObject({ text: 'What does splitString return for ",a,,b" with delimiter \',\'?', answerKey: '"", "a", "", "b"', cases: null, followUps: false });
@@ -514,63 +531,96 @@ describe('what-if edits', () => {
 
   const inputs = [{ cmd: 'reverseList 1 2 3 4', display: 'the vector {1, 2, 3, 4}', spec: '[4, 3, 2, 1]', output: '[4, 3, 2, 1]' }];
   const parts = { header: officialHeader, studentSource: V01 };
-  const find = (docker) => findWhatIf({ docker, parts, driver, code: V01, fn: 'reverseList', inputs });
+  const find = (docker, over = {}) => findChanges({ docker, parts, driver, code: V01, fn: 'reverseList', inputs, ...over });
 
-  test('is accepted when it is sanitizer-clean and changes the output', async () => {
+  test('is accepted when it is sanitizer-clean and changes the output; every change is on a line of its own', async () => {
     const r = await find(fakeDocker({ whatIf: () => ({ code: 0, stdout: '[3, 2, 1, 4]\n', san: { code: 0, stderr: '' } }) }));
-    expect(r).toMatchObject({ ok: true, output: '[3, 2, 1, 4]' });
+    expect(r.changes.length).toBeGreaterThan(0);
+    expect(r.changes[0].outcomes[0]).toMatchObject({ clean: true, differs: true, output: '[3, 2, 1, 4]' });
+    expect(new Set(r.changes.map((c) => c.edit.line)).size).toBe(r.changes.length);
+    expect(r.changes.length).toBeLessThanOrEqual(3);
   });
 
   test('is rejected with a sanitizer report, a crash, a time limit, an unchanged output, and when it would make the output the spec answer', async () => {
-    const reject = async (whatIf) => (await find(fakeDocker({ whatIf }))).ok;
-    expect(await reject(() => ({ code: 0, stdout: '[3, 2, 1, 4]\n', san: { code: 0, stderr: 'ERROR: AddressSanitizer: heap-buffer-overflow' } }))).toBe(false);
-    expect(await reject(() => ({ code: 0, stdout: '[3, 2, 1, 4]\n', san: { code: 0, stderr: 'x.cpp:3: runtime error: index out of bounds' } }))).toBe(false);
-    expect(await reject(() => ({ code: 139, stdout: '', san: { code: 139, stderr: '' } }))).toBe(false);
-    expect(await reject(() => ({ code: 124, stdout: '', san: { code: 124, stderr: '' } }))).toBe(false);
-    expect(await reject(() => ({ code: 0, stdout: '[4, 3, 2, 1]\n', san: { code: 0, stderr: '' } }))).toBe(false);
+    const reject = async (whatIf) => (await find(fakeDocker({ whatIf }))).changes.length === 0;
+    expect(await reject(() => ({ code: 0, stdout: '[3, 2, 1, 4]\n', san: { code: 0, stderr: 'ERROR: AddressSanitizer: heap-buffer-overflow' } }))).toBe(true);
+    expect(await reject(() => ({ code: 0, stdout: '[3, 2, 1, 4]\n', san: { code: 0, stderr: 'x.cpp:3: runtime error: index out of bounds' } }))).toBe(true);
+    expect(await reject(() => ({ code: 139, stdout: '', san: { code: 139, stderr: '' } }))).toBe(true);
+    expect(await reject(() => ({ code: 124, stdout: '', san: { code: 124, stderr: '' } }))).toBe(true);
+    expect(await reject(() => ({ code: 0, stdout: '[4, 3, 2, 1]\n', san: { code: 0, stderr: '' } }))).toBe(true);
     // their output is wrong and the edit would produce the spec answer: that is the fix
     const wrong = [{ ...inputs[0], output: '[1, 2, 3, 4]' }];
-    const fix = await findWhatIf({ docker: fakeDocker({ whatIf: () => ({ code: 0, stdout: '[4, 3, 2, 1]\n', san: { code: 0, stderr: '' } }) }), parts, driver, code: V01, fn: 'reverseList', inputs: wrong });
-    expect(fix.ok).toBe(false);
+    const fix = await find(fakeDocker({ whatIf: () => ({ code: 0, stdout: '[4, 3, 2, 1]\n', san: { code: 0, stderr: '' } }) }), { inputs: wrong });
+    expect(fix.changes).toEqual([]);
     expect(fix.reason).toContain('fix');
   });
 
+  test('a clean run that does not change the output is kept as "clean" for the state question only when another input changes it', async () => {
+    const two = [...inputs, { cmd: 'reverseList 10 20 30 40 50', display: 'x', spec: '[50, 40, 30, 20, 10]', output: '[50, 40, 30, 20, 10]' }];
+    const r = await find(fakeDocker({ whatIf: (cmd) => ({ code: 0, stdout: cmd.includes('10 20') ? '[1]\n' : '[4, 3, 2, 1]\n', san: { code: 0, stderr: '' } }) }), { inputs: two });
+    expect(r.changes[0].outcomes.map((o) => [o.clean, o.differs])).toEqual([[true, false], [true, true]]);
+  });
+
+  test('a window of several edits at once finds exactly the changes one after the other finds (only the time differs)', async () => {
+    const whatIf = (cmd, line) => ({ code: 0, stdout: line % 2 ? `changed ${cmd}
+` : `${reference.inputs[cmd].spec}
+`, san: { code: 0, stderr: '' } });
+    const one = await find(fakeDocker({ whatIf }), { window: 1, limit: 2 });
+    const many = await find(fakeDocker({ whatIf }), { window: 5, limit: 2 });
+    expect(many).toEqual(one);
+    expect(one.changes.length).toBeGreaterThan(0);
+  });
+
+  test('the plan is the same with several workers: the docker object only says how many calls may overlap', async () => {
+    const one = await build();
+    const many = await build({ docker: { ...fakeDocker(), size: 4 } });
+    expect(many).toEqual(one);
+  });
+
   test('with no safe input there is no what-if', async () => {
-    expect(await findWhatIf({ docker: fakeDocker(), parts, driver, code: V01, fn: 'reverseList', inputs: [] })).toMatchObject({ ok: false, reason: expect.stringContaining('no safe input') });
+    expect(await find(fakeDocker(), { inputs: [] })).toMatchObject({ changes: [], reason: expect.stringContaining('no safe input') });
   });
 });
 
 describe('plan-review and the stored plan', () => {
   test('the review has the summary and, per function, the main question and each case branch with the expected answer and its kind', async () => {
     const plan = await build({ record: okRecord({ githubUsername: 'amy' }) });
-    const wrong = await build({ record: setOutput(okRecord({ importId: 'id-2', githubUsername: 'ben' }), 'reverseList 3 5 8', '[3, 5, 8]'), code: V03, form: 'B' });
+    const wrong = await build({ record: setOutput(okRecord({ importId: 'id-2', githubUsername: 'ben' }), 'reverseList 3 5 8', '[3, 5, 8]'), code: V03 });
     const md = renderReview([plan, wrong, { githubUsername: 'late', status: 'no_version_before_deadline', noPlan: 'no code', questions: [], notes: [], log: [] }], { records: { 'id-1': okRecord({ commitHash: 'abcdef123', headerUsed: 'student' }) } });
     expect(md).toContain('## Summary');
-    expect(md).toContain('Students with a plan: 2 (rotation A: 1, B: 1)');
+    expect(md).toContain('Students with a plan: 2.');
     expect(md).toContain('"Their code is right" per function');
-    expect(md).toContain('Case 1 follow-up 1 types (rotation)');
-    expect(md).toContain('What-ifs: ');
+    expect(md).toContain('Follow-ups prepared by type: ');
+    expect(md).toContain('Follow-ups that need manual: ');
     expect(md).toContain('Compile groups: ');
-    expect(md).toContain('## amy: rotation A, status ok');
+    expect(md).toContain('## amy: status ok');
+    expect(md).not.toContain('rotation');
     expect(md).toContain('> To reverse {1, 2, 3, 4, 5} in place, how many swaps are needed?');
     expect(md).toContain('Expected answer (logic answer, the spec): `2`');
     expect(md).toContain('**Case 1: logic answer right, their code right**');
     expect(md).toContain('**Case 4: logic answer wrong, their code wrong**');
-    expect(md).toContain('code answer');
+    expect(md).toContain('(whatIfState):');
+    expect(md).toContain('breakpoint on line');
+    expect(md).toContain('(predictBuggy):');
+    expect(md).toContain('Expected answer (code answer, from their code): `20`');
     expect(md).toContain('Your reverseList returns [3, 5, 8] for the vector {3, 5, 8}. Why does it give that instead of [8, 5, 3]?');
     expect(md).toContain('Not possible for this student: their code is right for this function');
     expect(md).toContain('No plan: no code');
     const s = summarize([plan, wrong]);
     expect(s.codeRight.reverseList).toEqual({ right: 1, wrong: 1, unknown: 0 });
-    expect(s.whatIf.prepared.length).toBeGreaterThan(0);
+    expect(s.types.whatIf).toBeGreaterThan(0);
+    expect(s.types.whatIfState).toBeGreaterThan(0);
+    expect(s.types.predictBuggy).toBeGreaterThan(0);
+    expect(s.needsManual).toEqual([]);
   });
 
   test('the plan stored in a record has no line text', async () => {
-    const plan = await build();
+    const record = okRecord({ status: 'file_does_not_compile', functions: { reverseList: fnState({ compilesAlone: true, headerUsed: 'official' }), splitString: fnState({ compilesAlone: false, firstError: { line: 23, message: "expected ';' before 'current'" } }), playCraps: fnState({ compilesAlone: true, headerUsed: 'official' }), mode: fnState({ compilesAlone: true, headerUsed: 'official' }) } });
+    const plan = await build({ record });
     expect(JSON.stringify(plan)).toContain('lineText');
     const stored = planForRecord(plan);
     expect(JSON.stringify(stored)).not.toContain('lineText');
-    expect(stored.questions[1].cases.case1.followUp1.text).toBe(plan.questions[1].cases.case1.followUp1.text);
-    expect(stored.version).toBe(3);
+    expect(stored.questions[1].text).toBe(plan.questions[1].text);
+    expect(stored.version).toBe(4);
   });
 });

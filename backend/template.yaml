@@ -1939,6 +1939,41 @@ Resources:
         - DynamoDBReadPolicy:
             TableName: Milestones
 
+  A2AdminInterviewsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: functions/a2/admin-interviews/
+      Handler: index.handler
+      Description: Admin list - every student interview of the Code Interview, with who, when, how it ended, recording and answers (admin only)
+      Events:
+        A2AdminInterviews:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MicroCredentialingAPI
+            Path: /a2/admin/interviews
+            Method: GET
+            Auth:
+              Authorizer: CognitoAuthorizer
+        OptionsA2AdminInterviews:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MicroCredentialingAPI
+            Path: /a2/admin/interviews
+            Method: OPTIONS
+            Auth:
+              Authorizer: NONE
+      Policies:
+        # The interviews (META items), the student's email, the GitHub username on the import record (projected to that one field) and
+        # the assessment (archived rows are left out). Read only.
+        - DynamoDBReadPolicy:
+            TableName: !Ref InterviewsTable
+        - DynamoDBReadPolicy:
+            TableName: Users
+        - DynamoDBReadPolicy:
+            TableName: !Ref ImportedSubmissionsTable
+        - DynamoDBReadPolicy:
+            TableName: Milestones
+
   # ------------------------------------------
   # LAMBDA: Flags interview-only interviews whose time limit passed without a finish as abandoned (scheduled, not an API route)
   # ------------------------------------------

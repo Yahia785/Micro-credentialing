@@ -5,7 +5,7 @@ const { squash } = require('../../agent/rubric-check');
 /**
  * A runBatch (the shape of codeRunner.runCppBatch). `plain[cmd]` is what a plain run of that command prints; `stops[cmd]` the trace stops
  * ("name=value, ..." texts) a trace run of it reports on stderr; `changed[cmd]` what a changed copy (what-if, recognised by `changedWhen(source)`) prints.
- * A program that holds a trace marker is a trace copy. `calls` records every run.
+ * A program that holds a trace marker is a trace copy (of the changed code when `changedWhen` recognises it). `calls` records every run.
  */
 function fakeRunBatch({ plain = {}, stops = {}, status = {}, changed = {}, changedWhen = () => false } = {}) {
   const calls = [];
@@ -13,10 +13,10 @@ function fakeRunBatch({ plain = {}, stops = {}, status = {}, changed = {}, chang
     const cmd = String(run.stdin).trim();
     const marker = (/@@TRACE-[0-9a-f]+@@/.exec(run.source) || [])[0];
     calls.push({ cmd, trace: Boolean(marker) });
-    if (changedWhen(run.source) && changed[cmd] !== undefined) return { status: 'accepted', stdout: `${changed[cmd]}\n`, stderr: '', compileOutput: '', timeMs: 3, memoryKb: 1 };
     if (status[cmd]) return { status: status[cmd], stdout: '', stderr: '', compileOutput: '', timeMs: 3, memoryKb: 1 };
     const lines = marker ? (stops[cmd] || []).map((text, i) => `${marker}\t${i + 1}\t${text.split(', ').join('\t')}`) : [];
-    return { status: 'accepted', stdout: `${plain[cmd] === undefined ? '' : plain[cmd]}\n`, stderr: lines.join('\n'), compileOutput: '', timeMs: 3, memoryKb: 1 };
+    const stdout = changedWhen(run.source) && changed[cmd] !== undefined ? changed[cmd] : plain[cmd];
+    return { status: 'accepted', stdout: `${stdout === undefined ? '' : stdout}\n`, stderr: lines.join('\n'), compileOutput: '', timeMs: 3, memoryKb: 1 };
   });
   fn.calls = calls;
   return fn;

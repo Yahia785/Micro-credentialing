@@ -214,6 +214,41 @@ describe('buildTraceProgram', () => {
   });
 });
 
+describe('buildWhatIfTraceProgram (the changed copy with a trace)', () => {
+  const both = (over = {}) => hb.buildWhatIfTraceProgram({ header: HEADER, studentSource: STUDENT, driver: DRIVER, line: 5, find: 'x', replace: '7', pauseLine: 7, variables: ['y'], ...over });
+
+  test('makes the change first, then puts the trace statement before the pause line; no line moves', () => {
+    const r = both();
+    expect(r.ok).toBe(true);
+    expect(typeof r.marker).toBe('string');
+    const part = studentPart(r.source);
+    expect(part[4]).toBe('    int y = 7;');
+    expect(part[6]).toContain('harness_trace::emit("y", (y));');
+    expect(part[6]).toContain('y += i;');
+    expect(part).toHaveLength(STUDENT.split('\n').length);
+  });
+
+  test('is the what-if copy plus the trace of the trace copy: the same change, the same statement', () => {
+    const changed = studentPart(whatIf({ line: 5, find: 'x', replace: '7' }).source);
+    const traced = studentPart(both({ pauseLine: 12 }).source);
+    traced.forEach((line, i) => expect(line.replace(/harness_trace::emit\([^;]*\); /, '')).toBe(changed[i]));
+  });
+
+  test('fails with the reason of the change or of the trace: the text is not there, the line is refused, no variables', () => {
+    expect(both({ find: 'nothing' })).toEqual({ ok: false, reason: 'the text to change is not on line 5' });
+    expect(both({ find: 'x', replace: 'x' })).toEqual({ ok: false, reason: 'the change would not change anything' });
+    expect(both({ pauseLine: 1 }).ok).toBe(false);
+    expect(both({ variables: [] })).toEqual({ ok: false, reason: 'no variables to print' });
+  });
+
+  test('the change must fit on one line, and changeLine returns the changed text without the header include', () => {
+    expect(both({ replace: '7\n8' }).ok).toBe(false);
+    const c = hb.changeLine({ studentSource: STUDENT, line: 5, find: 'x', replace: '7' });
+    expect(c.ok).toBe(true);
+    expect(c.text.split('\n')[4]).toBe('    int y = 7;');
+  });
+});
+
 describe('buildWhatIfProgram', () => {
   test('replaces the text on that line only, and keeps every line number', () => {
     const r = whatIf({ line: 5, find: 'x', replace: '7' });

@@ -8,16 +8,17 @@
  *   2. The case: logic result x the plan's codeRight. 1 right/right, 2 logic right/code wrong, 3 logic wrong/code right, 4 both wrong.
  *      codeRight null (no safe input ran) takes the case 4 path.
  *   3. Up to two follow-ups, exactly as the plan prepared them for that case. Each answer is checked by its kind and never gets a follow-up:
- *      code questions (predict, tracing, what-if, case 3) against what their code does (the runtime result of the prepare step; the plan's
- *      answer when it could not be run), the smaller logic question (case 4) against the spec key, "why" and "which line" (case 2) judged by
- *      the checker model, a smaller code step against the private value it asked about. Unclear follow-up answers get no clarify.
- *   4. The smaller code step: the agent only picks the variable and the stop; the question is built from a breakpoint template (a2/follow-up.js). If
- *      it cannot pick an acceptable one, follow-up 2 is skipped and the log says why.
+ *      code questions (what-if output, what-if state, predict on buggy code) against what their code does (the runtime result of the prepare
+ *      step; the plan's answer when it could not be run), the smaller logic question (case 4) against the spec key, "why" and "which line"
+ *      (case 2) judged by the checker model. Unclear follow-up answers get no clarify. Every code follow-up needs the student's own code.
+ *   4. An answer that only says the student does not know ("I don't know", "not sure", "no idea") gets the verdict "don't know": no clarify
+ *      question, it counts as not right for the routing, and "don't know" is its label. An answer with no value that explains (the reader finds
+ *      no final value in more than a few words) keeps the clarify question and carries the label "explained, no value" on its step.
  *   5. The function ends with a short label, e.g. "case 2 | why: right | line: wrong".
  * Compile-error and logic-only questions (no code to ask about) have no follow-ups and no clarify; their labels are "compile error: right|wrong"
  * and "no code: right|wrong".
  *
- * The interview record holds the importId, the form, the plan WITHOUT the GitHub username (a2Plan) and the per-function log (a2Log).
+ * The interview record holds the importId, the plan WITHOUT the GitHub username (a2Plan) and the per-function log (a2Log).
  * Nothing here logs answers, questions, code or model replies.
  */
 const engine = require('../agent/interview-engine');
@@ -25,8 +26,10 @@ const splitV6 = require('../agent/split-agent-v6');
 const bedrock = require('../agent/bedrock-client');
 const planConfig = require('../a2/plan-config');
 const { checkValue, checkMainAnswer, judgeExplanation, VERDICT } = require('../a2/check');
-const { writeSmallStep } = require('../a2/follow-up');
 const { ValidationError } = require('../utils/errors');
+
+const DONT_KNOW = 'dont_know';
+const EXPLAINED_NO_VALUE = 'explained, no value';
 
 const trimmed = (text) => String(text === null || text === undefined ? '' : text).trim();
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -60,7 +63,6 @@ function newImportedInterview({ interviewId, record, milestone, userId, isPracti
     // tied to the import, not to a submission: there is no submissionId, and the GitHub username is never stored
     importId: record.importId,
     codeVersion: codeVersionOf(record),
-    form: plan.form || null,
     interviewOnly: true,
     source: config.source,
     userId,
@@ -101,8 +103,23 @@ const sumUsage = (...parts) => parts.reduce((total, u) => (u ? {
 } : total), { inputTokens: 0, outputTokens: 0, latencyMs: 0 });
 
 /** The result words of the log: right, partly, wrong, unclear. */
-const RESULT = Object.freeze({ [VERDICT.CORRECT]: 'right', [VERDICT.PARTLY]: 'partly', [VERDICT.WRONG]: 'wrong', [VERDICT.UNCLEAR]: 'unclear' });
-const SHORT = Object.freeze({ predict: 'predict', tracing: 'trace', whatIf: 'what-if', debug: 'why', change: 'line', smallLogic: 'small logic', smallStep: 'step' });
+const RESULT = Object.freeze({ [VERDICT.CORRECT]: 'right', [VERDICT.PARTLY]: 'partly', [VERDICT.WRONG]: 'wrong', [VERDICT.UNCLEAR]: 'unclear', [DONT_KNOW]: "don't know" });
+const SHORT = Object.freeze({ whatIf: 'what-if', whatIfState: 'what-if state', predictBuggy: 'predict', debug: 'why', change: 'line', smallLogic: 'small logic' });
+
+const DONT_KNOW_PHRASE = /\b(?:i\s*(?:do\s*not|don'?t|dont)\s*know|(?:do\s*not|don'?t|dont)\s*know|no\s*(?:idea|clue)|(?:i\s*am|i'?m|im)?\s*not\s*(?:really\s*)?(?:sure|certain)|(?:i\s*am|i'?m|im)\s*unsure|unsure|dunno)\b/i;
+const MAX_DONT_KNOW_WORDS = 8;
+const wordsOf = (text) => String(text === null || text === undefined ? '' : text).split(/\s+/).filter(Boolean);
+
+/**
+ * An answer that only says the student does not know ("I don't know", "I'm not sure", "no idea", "not sure about the exact answer"): a short answer
+ * with such a phrase and no value (no digit, quote, bracket). A value with a hedge is not this: it keeps the hedge rule of the value check.
+ */
+function saysDontKnow(answer) {
+  const text = String(answer === null || answer === undefined ? '' : answer).replace(/[\u2018\u2019]/g, "'").replace(/(\w)'(\w)/g, '$1$2');
+  if (/[\d"'`[\]{}]/.test(text)) return false;
+  return DONT_KNOW_PHRASE.test(text.replace(/'/g, '')) && wordsOf(text).length <= MAX_DONT_KNOW_WORDS;
+}
+
 
 /** The case of a function: logic result x codeRight. codeRight null (nothing safe was run) takes the case 4 path. */
 function routeCase(codeRight, logicRight) {
@@ -127,7 +144,10 @@ function labelOf(entry) {
   }
   // the logic answer stayed unclear after "Can you give the exact result?" (it counts as wrong for the case, the label still says unclear)
   const clarify = entry.path.find((s) => s.step === 'clarify');
-  const parts = (clarify && clarify.result === 'unclear' ? ['main: unclear'] : []).concat(entry.path.filter((s) => s.step === 'followUp1' || s.step === 'followUp2').map((s) => `${SHORT[s.type] || s.type}: ${s.skipped ? 'skipped' : s.result}`));
+  const main = entry.path.find((s) => s.step === 'main');
+  const dontKnow = RESULT[DONT_KNOW];
+  const first = (main && main.result === dontKnow) || (clarify && clarify.result === dontKnow) ? ['main: ' + dontKnow] : (clarify && clarify.result === 'unclear' ? ['main: unclear'] : []);
+  const parts = first.concat(entry.path.filter((s) => s.step === 'followUp1' || s.step === 'followUp2').map((s) => `${SHORT[s.type] || s.type}: ${s.skipped ? 'skipped' : s.result}`));
   return `case ${entry.case}${entry.clarified ? ' (clarified)' : ''} | ${parts.length ? parts.join(' | ') : 'no follow-ups'}`;
 }
 
@@ -148,8 +168,8 @@ async function checkStep({ step, q, entry, code, converseFn, modelId, theirOutpu
       mode: step.type === 'change' ? 'line' : 'why', question: step.text, code, input: step.input, theirOutput: theirOutputOf(step), specAnswer: step.specAnswer, earlier, answer, converseFn, modelId,
     });
   }
-  // predict, tracing, what-if, case 3 predict and smaller steps: a value
-  return checkValue({ kind: step.type === 'tracing' ? 'tracing' : 'predict', expected: step.expected, question: step.text, answer, converseFn, modelId, before: step.type === 'whatIf' ? step.before : null, asked: [step.variable, step.expression].filter(Boolean) });
+  // what-if output, what-if state and predict on buggy code: a value (for a what-if, "it stays the same" means the value before the change)
+  return checkValue({ kind: 'predict', expected: step.expected, question: step.text, answer, converseFn, modelId, before: step.before === undefined ? null : step.before, asked: [step.expression].filter(Boolean) });
 }
 
 /**
@@ -167,15 +187,18 @@ async function answerStep({ meta, turns, answer, code, converseFn = bedrock.conv
   const entry = log[index];
   const step = entry && entry.path[entry.path.length - 1];
   if (!q || !entry || !step || step.studentAnswer !== null || step.skipped) throw new ValidationError('This interview is in an inconsistent state');
-  const models = { checker: meta.checkerModelId || splitV6.resolveSplitModels().checker, writer: meta.writerModelId || splitV6.resolveSplitModels().writer };
+  const models = { checker: meta.checkerModelId || splitV6.resolveSplitModels().checker };
   let usage = sumUsage();
-  let calls = [];
 
   step.studentAnswer = trimmed(answer);
   const theirOutputOf = (s) => s.theirOutput;
-  const checked = await checkStep({ step, q, entry, code, converseFn, modelId: models.checker, theirOutputOf });
+  const checked = saysDontKnow(step.studentAnswer)
+    ? { verdict: DONT_KNOW, method: 'compare', decidedBy: 'dont-know', modelUsed: false, note: 'the answer says the student does not know' }
+    : await checkStep({ step, q, entry, code, converseFn, modelId: models.checker, theirOutputOf });
   usage = sumUsage(usage, checked.usage);
   Object.assign(step, written(checked));
+  // the reader found no final value in an answer that explains: the clarify question stays as it is, the step says what happened
+  if (checked.extraction && checked.decidedBy === 'extracted' && checked.extraction.value === null && wordsOf(step.studentAnswer).length > MAX_DONT_KNOW_WORDS / 2) step.label = EXPLAINED_NO_VALUE;
 
   const state = (over = {}) => ({ themeIndex: 0, mainIndex: index, followUpCount: Math.max(0, entry.path.length - 1), fallbackCount: meta.fallbackCount || 0, ...over });
   const askStep = (next, reason, hostFields = {}) => {
@@ -183,7 +206,7 @@ async function answerStep({ meta, turns, answer, code, converseFn = bedrock.conv
     const hint = planConfig.hintFor(plan, { expected: next.expected, fn: q.function, type: next.type });
     if (hint) next.hint = hint;
     entry.path.push(next);
-    return { action: engine.ACTIONS.FOLLOW_UP, question: planConfig.shownWith(next.text, hint), kind: 'follow_up', reason, log, usage, hostFields: { ...hostFields, ...(calls.length && { calls }) }, state: state({ followUpCount: entry.path.length - 1 }) };
+    return { action: engine.ACTIONS.FOLLOW_UP, question: planConfig.shownWith(next.text, hint), kind: 'follow_up', reason, log, usage, hostFields, state: state({ followUpCount: entry.path.length - 1 }) };
   };
 
   /** The function is over: its label, then the next function's main question or the end. */
@@ -210,7 +233,12 @@ async function answerStep({ meta, turns, answer, code, converseFn = bedrock.conv
         const fromRun = truth && truth.answer !== undefined && truth.answer !== null;
         return { expected: fromRun ? truth.answer : f.answer, expectedSource: fromRun && truth.source === 'runtime' ? 'code' : 'code (plan)', ...(truth && truth.mismatch ? { mismatch: truth.mismatch } : {}), ...(!truth ? { mismatch: { kind: 'runtime_unavailable', plan: f.answer, runtime: null } } : {}) };
       };
-      if (f.type === 'predict' || f.type === 'tracing' || f.type === 'whatIf') return askStep({ ...base, kind: 'code', text: f.text, ...codeExpected(), ...(f.type === 'whatIf' && f.theirOutputBeforeTheChange !== undefined && { before: f.theirOutputBeforeTheChange }) }, `case ${entry.case}: asked follow-up ${k} (${f.type})`);
+      if (f.type === 'whatIf' || f.type === 'whatIfState' || f.type === 'predictBuggy') {
+        const before = f.type === 'whatIf' ? f.theirOutputBeforeTheChange : f.type === 'whatIfState' ? f.valueBeforeTheChange : undefined;
+        return askStep({
+          ...base, kind: 'code', text: f.text, ...codeExpected(), ...(before !== undefined && before !== null && { before }), ...(f.type === 'whatIfState' && { expression: f.expression }),
+        }, `case ${entry.case}: asked follow-up ${k} (${f.type})`);
+      }
       if (f.type === 'smallLogic') return askStep({ ...base, kind: 'logic', text: f.text, expected: f.answerKey, expectedSource: 'spec' }, `case ${entry.case}: asked follow-up ${k} (smaller logic question)`);
       if (f.type === 'debug') {
         const output = truth && truth.answer !== undefined && truth.answer !== null ? truth.answer : f.theirOutput;
@@ -225,19 +253,6 @@ async function answerStep({ meta, turns, answer, code, converseFn = bedrock.conv
           ...base, kind: 'code', text: f.text, expected: 'a line of their function and a change that makes it give the spec answer', expectedSource: 'model',
           input: why.input, theirOutput: why.theirOutput, specAnswer: why.specAnswer,
         }, 'case 2: asked follow-up 2 (which line)');
-      }
-      if (f.type === 'smallStep') {
-        const material = f.material;
-        const materialTruth = entry.truth.material;
-        if (!material || !material.available) { entry.path.push({ ...base, kind: 'code', skipped: 'no private material for this function' }); continue; }
-        const wrote = await writeSmallStep({ converseFn, modelId: models.writer, code, q, caseNo: entry.case, material, truth: materialTruth && materialTruth.stops ? materialTruth : null });
-        usage = sumUsage(usage, wrote.usage);
-        calls = wrote.calls;
-        if (!wrote.ok) { entry.path.push({ ...base, kind: 'code', skipped: wrote.reason }); continue; }
-        return askStep({
-          ...base, kind: 'code', text: wrote.text, expected: wrote.expected, expectedSource: materialTruth && materialTruth.source === 'runtime' ? 'code' : 'code (plan)',
-          variable: wrote.variable, expression: wrote.expression, stop: wrote.stop, writtenByAgent: true, ...(materialTruth && materialTruth.mismatch ? { mismatch: materialTruth.mismatch } : {}),
-        }, `case ${entry.case}: asked follow-up ${k} (smaller code step, agent-written)`);
       }
     }
     return finish(`case ${entry.case}: no more follow-ups`);
@@ -293,4 +308,4 @@ function abandonFields(meta, now) {
   return { abandoned: true, abandonedAt: new Date(now).toISOString(), lastAnsweredStep: lastAnsweredStep(meta.a2Log) };
 }
 
-module.exports = { codeVersionOf, lastAnsweredStep, abandonFields, isInterviewOnly, assertInterviewOnlyAssessment, newImportedInterview, answerStep, applyRuntime, mismatchCount, labelOf, routeCase, positionAt, CASE_MEANING, RESULT };
+module.exports = { saysDontKnow, DONT_KNOW, EXPLAINED_NO_VALUE, codeVersionOf, lastAnsweredStep, abandonFields, isInterviewOnly, assertInterviewOnlyAssessment, newImportedInterview, answerStep, applyRuntime, mismatchCount, labelOf, routeCase, positionAt, CASE_MEANING, RESULT };

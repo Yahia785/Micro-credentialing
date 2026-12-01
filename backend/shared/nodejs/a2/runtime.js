@@ -5,11 +5,11 @@
  * and the flag says so.
  *
  * Only what can be asked is run: for a student whose code is right (cases 1 and 3) the follow-ups of those two cases, for a student whose code
- * is wrong or unknown (cases 2 and 4) the debug input. An item is one of:
- *   case1.followUp1, case1.followUp2   predict (plain run), tracing (plain and trace run) or what-if (the changed copy)
+ * is wrong or unknown (cases 2 and 4) the debug input and the predict on buggy code. An item is one of:
+ *   case1.followUp1, case3.followUp1   what-if output (the changed copy)
+ *   case1.followUp2, case3.followUp2   what-if state (the changed copy with a trace: the value of the expression at the Kth stop)
  *   case2.followUp1                    the debug input, plain run: their output
- *   case3.followUp1                    their answer on the main input (plain run; for reverseList the swap count of the material)
- *   material                           the trace of their function on the main input, every stop (the smaller code steps of cases 3 and 4)
+ *   case4.followUp2                    predict on buggy code, plain run: their output
  * Each function is built from its own parts (the same rules as the plan), so the program that runs is the one the plan was built from.
  */
 const fs = require('fs');
@@ -33,7 +33,7 @@ function loadAssets() {
 
 const trimmed = (text) => String(text === null || text === undefined ? '' : text).replace(/\r\n/g, '\n').trim();
 
-/** The items of one question that can be asked, as [{ id, f, mode }]; mode: plain | tracing | whatIf | swaps | material. */
+/** The items of one question that can be asked, as [{ id, f, mode }]; mode: plain | whatIf | whatIfState. */
 function itemsOf(q) {
   if (q.kind !== 'logic' || !q.cases) return [];
   const items = [];
@@ -45,11 +45,9 @@ function itemsOf(q) {
       const f = c[key];
       if (!f || f.unavailable) continue;
       const id = `${name}.${key}`;
-      if (f.type === 'smallStep') { if (f.material && f.material.available && !items.some((i) => i.id === 'material')) items.push({ id: 'material', f: f.material, mode: 'material' }); continue; }
-      if (f.type === 'predict') items.push({ id, f, mode: name === 'case3' && q.function === 'reverseList' ? 'swaps' : 'plain' });
-      else if (f.type === 'debug') items.push({ id, f, mode: 'plain' });
-      else if (f.type === 'tracing') items.push({ id, f, mode: 'tracing' });
+      if (f.type === 'predictBuggy' || f.type === 'debug') items.push({ id, f, mode: 'plain' });
       else if (f.type === 'whatIf') items.push({ id, f, mode: 'whatIf' });
+      else if (f.type === 'whatIfState') items.push({ id, f, mode: 'whatIfState' });
     }
   }
   return items;
@@ -73,14 +71,15 @@ function buildRunQuestions({ plan, record, code, studentHeader, assets = loadAss
     const own = { header: parts.header, studentSource: parts.studentSource };
     const runs = [];
     for (const { id, f, mode } of list) {
-      if (mode === 'plain') runs.push({ label: id, stdin: `${f.input.cmd}\n`, program: { kind: 'plain', ...own } });
-      else if (mode === 'tracing') {
-        runs.push({ label: `${id}:plain`, stdin: `${f.input.cmd}\n`, program: { kind: 'plain', ...own } });
-        runs.push({ label: `${id}:trace`, stdin: `${f.input.cmd}\n`, program: { kind: 'trace', pauseLine: f.line, variables: f.variables.map((v) => ({ name: v.name, expr: v.expr })), ...own } });
-      } else if (mode === 'whatIf') runs.push({ label: id, stdin: `${f.input.cmd}\n`, program: { kind: 'whatIf', line: f.line, find: f.find, replace: f.replace, ...own } });
-      else if (mode === 'material') {
-        runs.push({ label: 'material:plain', stdin: `${f.input.cmd}\n`, program: { kind: 'plain', ...own } });
-        runs.push({ label: 'material:trace', stdin: `${f.input.cmd}\n`, program: { kind: 'trace', pauseLine: f.line, variables: f.variables.map((v) => ({ name: v.name, expr: v.expr })), ...own } });
+      if (mode === 'plain') runs.push({ label: id, stdin: `${f.input.cmd}
+`, program: { kind: 'plain', ...own } });
+      else if (mode === 'whatIf') runs.push({ label: id, stdin: `${f.input.cmd}
+`, program: { kind: 'whatIf', line: f.line, find: f.find, replace: f.replace, ...own } });
+      else if (mode === 'whatIfState') {
+        runs.push({ label: `${id}:plain`, stdin: `${f.input.cmd}
+`, program: { kind: 'whatIf', line: f.line, find: f.find, replace: f.replace, ...own } });
+        runs.push({ label: `${id}:trace`, stdin: `${f.input.cmd}
+`, program: { kind: 'whatIfTrace', line: f.line, find: f.find, replace: f.replace, pauseLine: f.breakpoint, variables: [{ name: f.label, expr: f.expression }], ...own } });
       }
     }
     questions.push(runs);
@@ -92,7 +91,7 @@ function buildRunQuestions({ plan, record, code, studentHeader, assets = loadAss
 const unavailable = (plan, why, extra = {}) => ({ source: 'plan', mismatch: { kind: 'runtime_unavailable', plan, runtime: null }, note: why, ...extra });
 
 /** The truth of one item from the run results of its question (runAllQuestions' entry). */
-function truthOfItem({ item, entry, materialTruth, buildNote }) {
+function truthOfItem({ item, entry, buildNote }) {
   const { id, f, mode } = item;
   const runs = (entry && entry.runs) || [];
   const errorOf = (label) => ((entry && entry.errors) || []).find((e) => e.label === label);
@@ -101,38 +100,19 @@ function truthOfItem({ item, entry, materialTruth, buildNote }) {
   const planAnswer = f.type === 'debug' ? f.theirOutput : f.answer;
   const compare = (answer, plan) => ({ answer, source: 'runtime', mismatch: plan !== null && plan !== undefined && trimmed(plan) !== trimmed(answer) ? { kind: 'runtime_differs_from_plan', plan: trimmed(plan), runtime: trimmed(answer) } : null });
 
-  if (mode === 'swaps') {
-    if (materialTruth && materialTruth.source === 'runtime' && Array.isArray(materialTruth.stops)) return compare(String(materialTruth.stops.length), f.answer);
-    return unavailable(f.answer, 'the swap line could not be traced', { answer: f.answer });
-  }
-  if (mode === 'plain') {
+  if (mode === 'plain' || mode === 'whatIf') {
     const r = run(id);
     if (!r || r.status !== 'accepted') return unavailable(planAnswer, r ? `the program ended with status ${r.status}` : why(id), { answer: planAnswer });
     return compare(trimmed(r.stdout), planAnswer);
   }
-  if (mode === 'whatIf') {
-    const r = run(id);
-    if (!r || r.status !== 'accepted') return unavailable(planAnswer, r ? `the changed copy ended with status ${r.status}` : why(id), { answer: planAnswer });
-    return compare(trimmed(r.stdout), planAnswer);
-  }
-  if (mode === 'tracing') {
-    const plain = run(`${id}:plain`);
-    const trace = run(`${id}:trace`);
-    if (!plain || plain.status !== 'accepted' || !trace || !trace.trace) return unavailable(planAnswer, why(`${id}:trace`), { answer: planAnswer });
-    if (trimmed(trace.stdout) !== trimmed(plain.stdout)) return unavailable(planAnswer, 'instrumentation changed behavior', { answer: planAnswer });
-    const stop = trace.trace.stops[f.k - 1];
-    if (!stop) return unavailable(planAnswer, `the breakpoint stopped ${trace.trace.total} times, fewer than ${f.k}`, { answer: planAnswer });
-    return compare(stop.text, planAnswer);
-  }
-  // material: every stop of the trace
-  const plain = run('material:plain');
-  const trace = run('material:trace');
-  const planStops = f.stops;
-  if (!plain || plain.status !== 'accepted' || !trace || !trace.trace) return unavailable(planStops, why('material:trace'), { stops: planStops });
-  if (trimmed(trace.stdout) !== trimmed(plain.stdout)) return unavailable(planStops, 'instrumentation changed behavior', { stops: planStops });
-  const stops = trace.trace.stops.map((s) => s.text);
-  const same = JSON.stringify(stops) === JSON.stringify(planStops);
-  return { stops, source: 'runtime', mismatch: same ? null : { kind: 'runtime_differs_from_plan', plan: planStops, runtime: stops } };
+  // what-if state: the value of the expression at the Kth stop of the changed copy (the plain run of the changed copy must print the same)
+  const plain = run(`${id}:plain`);
+  const trace = run(`${id}:trace`);
+  if (!plain || plain.status !== 'accepted' || !trace || !trace.trace) return unavailable(planAnswer, why(`${id}:trace`), { answer: planAnswer });
+  if (trimmed(trace.stdout) !== trimmed(plain.stdout)) return unavailable(planAnswer, 'instrumentation changed behavior', { answer: planAnswer });
+  const stop = trace.trace.stops[f.k - 1];
+  if (!stop) return unavailable(planAnswer, `the breakpoint stopped ${trace.trace.total} times, fewer than ${f.k}`, { answer: planAnswer });
+  return compare(stop.text.slice(f.label.length + 1), planAnswer);
 }
 
 /**
@@ -147,12 +127,7 @@ async function runPlan({ plan, record, code, studentHeader, userId, interviewId,
   });
   return items.map((list, i) => {
     const truth = {};
-    const material = list.find((it) => it.mode === 'material');
-    if (material) truth.material = truthOfItem({ item: material, entry: observed[i], buildNote: notes[i] });
-    for (const item of list) {
-      if (item.mode === 'material') continue;
-      truth[item.id] = truthOfItem({ item, entry: observed[i], materialTruth: truth.material, buildNote: notes[i] });
-    }
+    for (const item of list) truth[item.id] = truthOfItem({ item, entry: observed[i], buildNote: notes[i] });
     return { truth };
   });
 }

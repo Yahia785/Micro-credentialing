@@ -303,24 +303,47 @@ function buildTraceProgram({ header, studentSource, driver, pauseLine, variables
   }
 }
 
+/** The student's source with the exact text `find` on line `line` replaced by `replace` (`find` must be on that line exactly once). */
+function changeLine({ studentSource, line, find, replace }) {
+  if (typeof find !== 'string' || find === '') return { ok: false, reason: 'the text to find is empty' };
+  if (typeof replace !== 'string') return { ok: false, reason: 'the replacement text is missing' };
+  if (/[\r\n]/.test(find) || /[\r\n]/.test(replace)) return { ok: false, reason: 'find and replace must each fit on one line' };
+  if (find === replace) return { ok: false, reason: 'the change would not change anything' };
+  const lines = removeHeaderInclude(toText(studentSource)).split('\n');
+  if (!Number.isInteger(line) || line < 1 || line > lines.length) return { ok: false, reason: `line ${line} does not exist (the file has ${lines.length} lines)` };
+  const text = lines[line - 1];
+  let count = 0;
+  for (let at = text.indexOf(find); at >= 0; at = text.indexOf(find, at + 1)) count += 1; // overlapping matches count too
+  if (count === 0) return { ok: false, reason: `the text to change is not on line ${line}` };
+  if (count > 1) return { ok: false, reason: `the text to change is on line ${line} ${count} times` };
+  lines[line - 1] = text.replace(find, () => replace);
+  return { ok: true, text: lines.join('\n') };
+}
+
 /** The what-if copy: the exact text `find` on line `line` is replaced by `replace`. `find` must be on that line exactly once. */
 function buildWhatIfProgram({ header, studentSource, driver, line, find, replace } = {}) {
   try {
     const problem = checkInputs({ header, studentSource, driver });
     if (problem) return { ok: false, reason: problem };
-    if (typeof find !== 'string' || find === '') return { ok: false, reason: 'the text to find is empty' };
-    if (typeof replace !== 'string') return { ok: false, reason: 'the replacement text is missing' };
-    if (/[\r\n]/.test(find) || /[\r\n]/.test(replace)) return { ok: false, reason: 'find and replace must each fit on one line' };
-    if (find === replace) return { ok: false, reason: 'the change would not change anything' };
-    const lines = removeHeaderInclude(toText(studentSource)).split('\n');
-    if (!Number.isInteger(line) || line < 1 || line > lines.length) return { ok: false, reason: `line ${line} does not exist (the file has ${lines.length} lines)` };
-    const text = lines[line - 1];
-    let count = 0;
-    for (let at = text.indexOf(find); at >= 0; at = text.indexOf(find, at + 1)) count += 1; // overlapping matches count too
-    if (count === 0) return { ok: false, reason: `the text to change is not on line ${line}` };
-    if (count > 1) return { ok: false, reason: `the text to change is on line ${line} ${count} times` };
-    lines[line - 1] = text.replace(find, () => replace);
-    return { ok: true, source: assemble({ header, student: lines.join('\n'), driver }) };
+    const changed = changeLine({ studentSource, line, find, replace });
+    if (!changed.ok) return changed;
+    return { ok: true, source: assemble({ header, student: changed.text, driver }) };
+  } catch (error) {
+    return { ok: false, reason: `build failed: ${error.message}` };
+  }
+}
+
+/**
+ * The changed copy with a trace: the what-if change is made first (no line moves), then the statement that writes the variables goes before
+ * line `pauseLine` of the CHANGED code. Used by the what-if state question ("with that change, when it stops for the Kth time, what is ...").
+ */
+function buildWhatIfTraceProgram({ header, studentSource, driver, line, find, replace, pauseLine, variables } = {}) {
+  try {
+    const problem = checkInputs({ header, studentSource, driver });
+    if (problem) return { ok: false, reason: problem };
+    const changed = changeLine({ studentSource, line, find, replace });
+    if (!changed.ok) return changed;
+    return buildTraceProgram({ header, studentSource: changed.text, driver, pauseLine, variables });
   } catch (error) {
     return { ok: false, reason: `build failed: ${error.message}` };
   }
@@ -371,6 +394,8 @@ module.exports = {
   buildProgram,
   buildTraceProgram,
   buildWhatIfProgram,
+  buildWhatIfTraceProgram,
+  changeLine,
   parseTrace,
   parseAllStops,
 };

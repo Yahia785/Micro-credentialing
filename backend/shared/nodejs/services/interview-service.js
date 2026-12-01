@@ -227,7 +227,7 @@ async function startPracticeInterview({ userId, submissionId, importId, mileston
 
 /**
  * Admin only (the handler enforces it): start a practice interview of an interview-only assessment on one imported record. The record and its
- * plan come from the ImportedSubmissions table; the code is read from S3 when it is needed. The interview stores the importId, the form and the
+ * plan come from the ImportedSubmissions table; the code is read from S3 when it is needed. The interview stores the importId and the
  * plan (without the GitHub username), never the username.
  * @returns {Promise<{ interviewId, question, deadline, serverNow, prepareStatus, isPractice: true }>}
  */
@@ -697,7 +697,7 @@ async function listSubmissionInterviews({ submissionId }) {
   return { submissionId, interviews: items.map(view.toInterviewSummary) };
 }
 
-/** Admin only (the handler enforces it): the imported records an interview-only assessment can be practised on: { importId, githubUsername, status, form, hasPlan }. */
+/** Admin only (the handler enforces it): the imported records an interview-only assessment can be practised on: { importId, githubUsername, status, hasPlan }. */
 async function listImportedSubmissions() {
   return { records: await importedStore.listRecords() };
 }

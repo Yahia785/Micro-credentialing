@@ -44,6 +44,17 @@ async function getRecord(importId, { ddb = realClients().ddb } = {}) {
   return result.Item;
 }
 
+/** The GitHub usernames of some records: { importId: username }. Only that one field is read (an admin list shows who a student is). */
+async function getUsernames(importIds, { ddb = realClients().ddb } = {}) {
+  const found = {};
+  await Promise.all(importIds.map(async (importId) => {
+    keysFor(importId);
+    const result = await ddb.client.send(new ddb.GetCommand({ TableName: tableName(), Key: { importId }, ProjectionExpression: 'githubUsername' }));
+    if (result.Item && result.Item.githubUsername) found[importId] = result.Item.githubUsername;
+  }));
+  return found;
+}
+
 /** The text of one stored file (null when there is none). */
 async function getFile(key, { s3 = realClients().s3 } = {}) {
   if (typeof key !== 'string' || !key.startsWith(`${S3_PREFIX}/`) || key.includes('..')) throw new Error('refusing to read an S3 key outside a2-pilot/');
@@ -63,14 +74,14 @@ async function getCode(importId, deps = {}) {
   return { code: source, header };
 }
 
-/** Every record as { importId, githubUsername, status, form } for an admin to choose from. Only these fields are read. */
+/** Every record as { importId, githubUsername, status, hasPlan } for an admin to choose from. Only these fields are read. */
 async function listRecords({ ddb = realClients().ddb } = {}) {
   const items = [];
   let lastKey;
   do {
     const result = await ddb.client.send(new ddb.ScanCommand({
       TableName: tableName(),
-      ProjectionExpression: 'importId, githubUsername, #status, #plan.form, #plan.noPlan',
+      ProjectionExpression: 'importId, githubUsername, #status, #plan.version, #plan.noPlan',
       ExpressionAttributeNames: { '#status': 'status', '#plan': 'plan' },
       ...(lastKey && { ExclusiveStartKey: lastKey }),
     }));
@@ -82,8 +93,7 @@ async function listRecords({ ddb = realClients().ddb } = {}) {
       importId: item.importId,
       githubUsername: item.githubUsername,
       status: item.status,
-      form: item.plan && item.plan.form ? item.plan.form : null,
-      hasPlan: !!(item.plan && item.plan.form && !item.plan.noPlan),
+      hasPlan: !!(item.plan && item.plan.version && !item.plan.noPlan),
     }))
     .sort((a, b) => String(a.githubUsername).localeCompare(String(b.githubUsername)));
 }
@@ -103,7 +113,7 @@ async function findByUsername(username, { ddb = realClients().ddb } = {}) {
     Limit: 1,
   }));
   const item = (result.Items || [])[0];
-  return item ? { importId: item.importId, status: item.status, commitHash: item.commitHash || null, commitDate: item.commitDate || null, form: item.plan && item.plan.form ? item.plan.form : null, hasPlan: !!(item.plan && item.plan.form && !item.plan.noPlan) } : null;
+  return item ? { importId: item.importId, status: item.status, commitHash: item.commitHash || null, commitDate: item.commitDate || null, hasPlan: !!(item.plan && item.plan.version && !item.plan.noPlan) } : null;
 }
 
 /** The importId this user linked (ClaimedByIndex), or null. */
@@ -132,4 +142,5 @@ async function claimRecord(importId, userId, now = Date.now(), { ddb = realClien
   }));
 }
 
-module.exports = { normalizeUsername, findByUsername, findClaimedBy, claimRecord, getRecord, getFile, getCode, listRecords, keysFor, S3_PREFIX, IMPORT_ID_PATTERN };
+module.exports = {
+  getUsernames, normalizeUsername, findByUsername, findClaimedBy, claimRecord, getRecord, getFile, getCode, listRecords, keysFor, S3_PREFIX, IMPORT_ID_PATTERN };

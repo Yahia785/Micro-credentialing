@@ -1,4 +1,4 @@
-// A small made-up plan (version 3, the case design), record and student code for the A2 tests (no real student data; the shape is what plan.js
+// A small made-up plan (version 4, the case design), record and student code for the A2 tests (no real student data; the shape is what plan.js
 // stores on a record). reverseList: their code is wrong (cases 2 and 4). splitString and playCraps: their code is right (cases 1 and 3).
 const IMPORT_ID = '0b6f2c1e-3d4a-4e5b-8c7d-9a1b2c3d4e5f';
 const USERNAME = 'fixtureuser99';
@@ -38,7 +38,7 @@ const CRAPS_MAIN = { cmd: 'playCraps 2 2 3 4', display: 'the dice values {2, 2, 
 const CRAPS_STD = { cmd: 'playCraps 2 2 1 2 3 4', display: 'the dice values {2, 2, 1, 2, 3, 4}' };
 const REV_BAD = { cmd: 'reverseList 3 5 8', display: 'the vector {3, 5, 8}' };
 
-const mainQ = (fn, text, key, mainInput, extra) => ({ slot: fn, function: fn, formType: 'predict', kind: 'logic', text, answerKey: key, answerType: 'logic', mainInput, clarify: 'Can you give the exact result?', followUps: true, ...extra });
+const mainQ = (fn, text, key, mainInput, extra) => ({ slot: fn, function: fn, kind: 'logic', text, answerKey: key, answerType: 'logic', mainInput, clarify: 'Can you give the exact result?', followUps: true, ...extra });
 const none = (reason) => ({ available: false, reason });
 
 function reverseQuestion() {
@@ -55,14 +55,7 @@ function reverseQuestion() {
       case4: {
         available: true,
         followUp1: { type: 'smallLogic', input: { cmd: 'reverseList 1 2 3', display: 'the vector {1, 2, 3}' }, text: 'To reverse {1, 2, 3} in place, how many swaps are needed?', answerKey: '1', answerType: 'logic' },
-        followUp2: {
-          type: 'smallStep', agentWritten: true,
-          material: {
-            private: true, forAgentOnly: 'The student never sees this.', available: true, input: REV_MAIN, line: 5, lineText: 'swap(vec[i], vec[vec.size() - 1 - i]);',
-            variables: [{ name: 'left number', expr: 'vec[i]' }, { name: 'right number', expr: 'vec[vec.size() - 1 - i]' }],
-            stops: ['left number=1, right number=5', 'left number=2, right number=4', 'left number=3, right number=3', 'left number=4, right number=2', 'left number=5, right number=1'],
-          },
-        },
+        followUp2: { type: 'predictBuggy', input: REV_BAD, text: 'What would the vector hold after your reverseList runs on the vector {3, 5, 8}? This question is about how your code behaves, not what the assignment asks for.', answer: '[3, 5, 8]', specAnswer: '[8, 5, 3]', answerType: 'code' },
       },
     },
   });
@@ -74,17 +67,14 @@ function splitQuestion() {
     cases: {
       case1: {
         available: true,
-        followUp1: { type: 'tracing', input: SPLIT_STD, text: 'You put a breakpoint on line 14 and run splitString on the string "a,b,c" with delimiter \',\'. When it stops for the 2nd time, what piece is about to be added?', line: 14, variables: [{ name: 'piece', expr: 'str.substr(start, pos - start)' }], k: 2, totalStops: 2, answer: 'piece="b"', answerType: 'code', traceDiffersFromReference: false },
-        followUp2: { type: 'whatIf', input: SPLIT_STD, line: 11, find: '0', replace: '1', oldLine: 'size_t start = 0;', newLine: 'size_t start = 1;', text: 'Suppose line 11 of your splitString were changed from `size_t start = 0;` to `size_t start = 1;`. With that change, what would your splitString return for the string "a,b,c" with delimiter \',\'?', answer: '["x", "b", "c"]', answerType: 'code' },
+        followUp1: { type: 'whatIf', input: SPLIT_STD, line: 11, find: '0', replace: '1', oldLine: 'size_t start = 0;', newLine: 'size_t start = 1;', text: 'Suppose line 11 of your splitString were changed from `size_t start = 0;` to `size_t start = 1;`. With that change, what would your splitString return for the string "a,b,c" with delimiter \',\'?', answer: '["x", "b", "c"]', answerType: 'code', theirOutputBeforeTheChange: '["a", "b", "c"]' },
+        followUp2: { type: 'whatIfState', input: SPLIT_STD, line: 15, find: '+ 1', replace: '+ 2', oldLine: 'start = pos + 1;', newLine: 'start = pos + 2;', breakpoint: 14, expression: 'start', label: 'start', k: 2, totalStops: 2, text: 'Suppose line 15 of your splitString were changed from `start = pos + 1;` to `start = pos + 2;`. You put a breakpoint on line 14 and run the changed splitString on the string "a,b,c" with delimiter \',\'. When it stops for the 2nd time, what is start?', answer: '3', answerType: 'code', valueBeforeTheChange: '2' },
       },
       case2: none('their code is right for this function (cases 1 and 3 apply)'),
       case3: {
         available: true,
-        followUp1: { type: 'predict', input: SPLIT_MAIN, text: 'What does your splitString return for ",a,,b" with delimiter \',\'?', answer: '["", "a", "", "b"]', answerBasis: 'their output on the main input', answerType: 'code' },
-        followUp2: {
-          type: 'smallStep', agentWritten: true,
-          material: { private: true, forAgentOnly: 'The student never sees this.', available: true, input: SPLIT_MAIN, line: 14, lineText: 'parts.push_back(str.substr(start, pos - start));', variables: [{ name: 'piece', expr: 'str.substr(start, pos - start)' }], stops: ['piece=""', 'piece="a"', 'piece=""'] },
-        },
+        followUp1: { type: 'whatIf', input: SPLIT_MAIN, line: 11, find: '0', replace: '1', oldLine: 'size_t start = 0;', newLine: 'size_t start = 1;', text: 'Suppose line 11 of your splitString were changed from `size_t start = 0;` to `size_t start = 1;`. With that change, what would your splitString return for the string ",a,,b" with delimiter \',\'?', answer: '["a", "", "b"]', answerType: 'code', theirOutputBeforeTheChange: '["", "a", "", "b"]' },
+        followUp2: { type: 'whatIfState', input: SPLIT_MAIN, line: 11, find: '0', replace: '1', oldLine: 'size_t start = 0;', newLine: 'size_t start = 1;', sameChangeAsFollowUp1: true, breakpoint: 14, expression: 'start', label: 'start', k: 2, totalStops: 3, text: 'Suppose line 11 of your splitString were changed from `size_t start = 0;` to `size_t start = 1;`. You put a breakpoint on line 14 and run the changed splitString on the string ",a,,b" with delimiter \',\'. When it stops for the 2nd time, what is start?', answer: '3', answerType: 'code', valueBeforeTheChange: '1' },
       },
       case4: none('their code is right for this function (cases 1 and 3 apply)'),
     },
@@ -97,17 +87,14 @@ function crapsQuestion(over = {}) {
     cases: {
       case1: {
         available: true,
-        followUp1: { type: 'predict', input: CRAPS_STD, text: 'What does your playCraps return for the dice values {2, 2, 1, 2, 3, 4}?', answer: '1', answerType: 'code' },
-        followUp2: { type: 'whatIf', input: CRAPS_STD, line: 23, find: '-1', replace: '-2', oldLine: 'return rolls.empty() ? -1 : 1;', newLine: 'return rolls.empty() ? -2 : 1;', text: 'Suppose line 23 of your playCraps were changed from `return rolls.empty() ? -1 : 1;` to `return rolls.empty() ? -2 : 1;`. With that change, what would your playCraps return for the dice values {2, 2, 1, 2, 3, 4}?', answer: '1', answerType: 'code' },
+        followUp1: { type: 'whatIf', input: CRAPS_STD, line: 23, find: '-1', replace: '-2', oldLine: 'return rolls.empty() ? -1 : 1;', newLine: 'return rolls.empty() ? -2 : 1;', text: 'Suppose line 23 of your playCraps were changed from `return rolls.empty() ? -1 : 1;` to `return rolls.empty() ? -2 : 1;`. With that change, what would your playCraps return for the dice values {2, 2, 1, 2, 3, 4}?', answer: '1', answerType: 'code', theirOutputBeforeTheChange: '1' },
+        followUp2: { type: 'whatIfState', unavailable: 'no loop line of the function holds a variable that carries state from one iteration to the next', needsManual: true },
       },
       case2: none('their code is right for this function (cases 1 and 3 apply)'),
       case3: {
         available: true,
-        followUp1: { type: 'predict', input: CRAPS_MAIN, text: 'What does your playCraps return for {2, 2, 3, 4}?', answer: '1', answerBasis: 'their output on the main input', answerType: 'code' },
-        followUp2: {
-          type: 'smallStep', agentWritten: true,
-          material: { private: true, forAgentOnly: 'The student never sees this.', available: true, input: CRAPS_MAIN, line: 23, lineText: 'return rolls.empty() ? -1 : 1;', variables: [{ name: 'dice count', expr: 'rolls.size()' }], stops: ['dice count=4'] },
-        },
+        followUp1: { type: 'whatIf', input: CRAPS_MAIN, line: 23, find: '-1', replace: '-2', oldLine: 'return rolls.empty() ? -1 : 1;', newLine: 'return rolls.empty() ? -2 : 1;', text: 'Suppose line 23 of your playCraps were changed from `return rolls.empty() ? -1 : 1;` to `return rolls.empty() ? -2 : 1;`. With that change, what would your playCraps return for the dice values {2, 2, 3, 4}?', answer: '1', answerType: 'code', theirOutputBeforeTheChange: '1' },
+        followUp2: { type: 'whatIfState', unavailable: 'no loop line of the function holds a variable that carries state from one iteration to the next', needsManual: true },
       },
       case4: none('their code is right for this function (cases 1 and 3 apply)'),
     },
@@ -119,7 +106,7 @@ function crapsQuestion(over = {}) {
 function formAPlan() {
   const questions = [reverseQuestion(), splitQuestion(), crapsQuestion()].map((q, i) => ({ ...q, index: i + 1 }));
   return {
-    version: 3, importId: IMPORT_ID, githubUsername: USERNAME, form: 'A', status: 'ok', notes: [], log: [], questions,
+    version: 4, importId: IMPORT_ID, githubUsername: USERNAME, status: 'ok', notes: [], log: [], questions,
     referenceAnswers: {},
   };
 }
@@ -128,9 +115,9 @@ function formAPlan() {
 function brokenPlan() {
   const noCode = (fn, text, key) => ({ ...mainQ(fn, text, key, { cmd: 'x', display: 'x' }, { codeRight: null, followUps: false, reason: 'no interview function compiles: logic question only' }), cases: null });
   return {
-    version: 3, importId: IMPORT_ID, githubUsername: USERNAME, form: 'B', status: 'nothing_compiles', notes: [], log: [],
+    version: 4, importId: IMPORT_ID, githubUsername: USERNAME, status: 'nothing_compiles', notes: [], log: [],
     questions: [
-      { slot: 'reverseList', function: 'reverseList', formType: 'tracing', kind: 'compileError', text: "Your reverseList doesn't compile. The compiler points to line 6. What is wrong on that line, and how would you fix it?", line: 6, answerKey: "expected ';' before '}' token", answerType: 'compile', cases: null, followUps: false, index: 1 },
+      { slot: 'reverseList', function: 'reverseList', kind: 'compileError', text: "Your reverseList doesn't compile. The compiler points to line 6. What is wrong on that line, and how would you fix it?", line: 6, answerKey: "expected ';' before '}' token", answerType: 'compile', cases: null, followUps: false, index: 1 },
       { ...noCode('splitString', 'What does splitString return for ",a,,b" with delimiter \',\'?', '"", "a", "", "b"'), index: 2 },
       { ...noCode('playCraps', 'What does playCraps return for {2, 2, 3, 4}?', '1'), index: 3 },
     ],
@@ -156,7 +143,10 @@ const MILESTONE = {
   interview: { enabled: true, interviewOnly: true, source: 'a2-pilot', timeLimitMinutes: 20, maxFollowUpsPerMainQuestion: 1, promptVersion: 'host.a2', themes: [] },
 };
 
-/** What the fixture student's code prints (and traces) on the planned inputs. */
+/**
+ * What the fixture student's code prints on the planned inputs (`plain`), what the changed copies print (`changed`, for the runs whose source
+ * `changedWhen` recognises) and the stops of a trace of a changed copy (`stops`: "name=value" texts).
+ */
 const RUNTIME = {
   plain: {
     'reverseList 3 5 8': '[3, 5, 8]',
@@ -167,12 +157,10 @@ const RUNTIME = {
     'playCraps 2 2 3 4': '1',
   },
   stops: {
-    'reverseList 1 2 3 4 5': ['left number=1, right number=5', 'left number=2, right number=4', 'left number=3, right number=3', 'left number=4, right number=2', 'left number=5, right number=1'],
-    'splitString , a,b,c': ['piece="a"', 'piece="b"'],
-    'splitString , ,a,,b': ['piece=""', 'piece="a"', 'piece=""'],
-    'playCraps 2 2 3 4': ['dice count=4'],
+    'splitString , a,b,c': ['start=0', 'start=3'],
+    'splitString , ,a,,b': ['start=1', 'start=3', 'start=4'],
   },
-  changed: { 'splitString , a,b,c': '["x", "b", "c"]', 'playCraps 2 2 1 2 3 4': '1' },
+  changed: { 'splitString , a,b,c': '["x", "b", "c"]', 'splitString , ,a,,b': '["a", "", "b"]', 'playCraps 2 2 1 2 3 4': '1', 'playCraps 2 2 3 4': '1' },
 };
 
 module.exports = { IMPORT_ID, USERNAME, CODE, formAPlan, brokenPlan, crapsQuestion, okRecord, MILESTONE, RUNTIME, REV_BAD, SPLIT_MAIN };

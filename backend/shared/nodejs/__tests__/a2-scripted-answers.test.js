@@ -7,6 +7,7 @@ const { buildPlan } = require(`${lib}/lib/plan-build`);
 const { questionInputs } = require(`${lib}/lib/reference`);
 const { candidateInputs } = require(`${lib}/lib/inputs`);
 const { build, coverage, render, codeFormats, wrongCode } = require(`${lib}/scripted-answers`);
+const { makeFakeDocker } = require('./helpers/a2-plan-fakes');
 
 const A2 = path.join(__dirname, '../../../scripts/eval/a2');
 const questions = JSON.parse(fs.readFileSync(path.join(A2, 'questions.json'), 'utf8'));
@@ -20,11 +21,8 @@ const record = (n, wrongCmd) => ({
   functions: { reverseList: fnState(), splitString: fnState(), playCraps: fnState(), mode: fnState() },
   inputs: Object.values(reference.inputs).map((i) => ({ function: i.function, cmd: i.cmd, output: i.cmd === wrongCmd ? '[3, 5, 8]' : i.spec, matchesSpec: i.cmd !== wrongCmd, unclearSpec: false, excludeFromQuestions: false })),
 });
-const docker = () => ({
-  runPlain: async ({ source, cmds }) => { const m = (/@@TRACE-[0-9a-f]+@@/.exec(source) || [])[0]; return { compile: { ok: true }, runs: cmds.map((c) => ({ code: 0, stdout: `${reference.inputs[c].spec}\n`, stderr: `${m}\t1\ta=1\n${m}\t2\ta=2\n` })) }; },
-  runInputs: async ({ cmds }) => ({ sanCompile: { ok: true }, plainCompile: { ok: true }, runs: cmds.map((c) => ({ san: { code: 0, stderr: '' }, plain: { code: 0, stdout: `changed ${c}\n` } })) }),
-});
-const make = (n, wrongCmd) => buildPlan({ record: record(n, wrongCmd), code: V01, studentHeader: null, form: n % 2 ? 'A' : 'B', assets: { officialHeader, driver, questions }, reference, docker: docker() });
+const docker = () => makeFakeDocker({ base: V01, reference })();
+const make = (n, wrongCmd) => buildPlan({ record: record(n, wrongCmd), code: V01, studentHeader: null, assets: { officialHeader, driver, questions }, reference, docker: docker() });
 
 describe('scripted answers', () => {
   let students;
@@ -41,15 +39,37 @@ describe('scripted answers', () => {
 
   test('each path says what is typed, the expected check and what is asked next; right answers are right and wrong ones differ', () => {
     for (const s of students) for (const f of s.functions) for (const p of f.paths) for (const st of p.steps) {
-      expect(['correct', 'wrong', 'unclear']).toContain(st.expected);
-      // a smaller code step has an intent instead of an answer: the run fills the value in from the question the agent really asked
-      if (st.kind === 'smallStep') { expect(['right', 'wrong']).toContain(st.intent); expect(st.answer).toBeNull(); expect(st.asks).toContain('breakpoint template'); } else expect(st.answer.length).toBeGreaterThan(0);
+      expect(['correct', 'wrong', 'unclear', 'dont_know']).toContain(st.expected);
+      expect(st.answer.length).toBeGreaterThan(0);
       expect(['logic', 'code', 'compile']).toContain(st.answerType);
     }
     const main = students[0].functions[0].paths.find((p) => p.case === 1).steps[0];
     expect(main).toMatchObject({ answer: '2', expected: 'correct', answerType: 'logic' });
     expect(students[0].functions[0].paths.find((p) => p.unclear).steps[0].expected).toBe('unclear');
     expect(students[0].functions[0].paths.find((p) => p.unclear).steps[0].next).toBe('Can you give the exact result?');
+  });
+
+  test('dont know and "explained, no value" are scripted for every function, and the follow-ups are the new types (no smaller step, no intent)', () => {
+    const cov = coverage(students);
+    for (const fn of ['reverseList', 'splitString', 'playCraps']) { expect(cov[fn].dontKnow).toBe(2); expect(cov[fn].explained).toBe(2); }
+    const all = students.flatMap((s) => s.functions.flatMap((f) => f.paths));
+    const dk = all.filter((p) => p.extra === 'dontKnow');
+    dk.forEach((p) => {
+      expect(p.steps[0]).toMatchObject({ expected: 'dont_know', answerType: 'logic' });
+      expect(p.steps[0].next).not.toBe('Can you give the exact result?'); // no clarify
+      expect(p.steps[1]).toMatchObject({ expected: 'dont_know' }); // the first follow-up is "don't know" too
+      expect(p.case === 3 || p.case === 4).toBe(true);
+    });
+    all.filter((p) => p.extra === 'explained').forEach((p) => {
+      expect(p.steps[0]).toMatchObject({ expected: 'unclear', expectLabel: 'explained, no value' });
+      expect(p.steps[0].next.startsWith('Can you give the exact result?')).toBe(true);
+    });
+    const kinds = new Set(all.flatMap((p) => p.steps.map((st) => st.kind)).filter(Boolean));
+    expect(kinds.has('smallStep')).toBe(false);
+    expect(kinds.has('tracing')).toBe(false);
+    expect(kinds.has('predict')).toBe(false);
+    expect([...kinds].sort()).toEqual(expect.arrayContaining(['whatIf', 'whatIfState', 'predictBuggy', 'smallLogic', 'debug', 'change']));
+    expect(JSON.stringify(all)).not.toContain('intent');
   });
 
   test('case 2 is the only path whose asked text shows their output and the spec answer', () => {

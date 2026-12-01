@@ -44,6 +44,18 @@ describe('runAllQuestions with program specs', () => {
     expect(out.every((q) => !q.errors)).toBe(true);
   });
 
+  test('a whatIfTrace copy is the changed code with a trace: the run result has the stops, and a build problem is a system error', async () => {
+    const runBatch = jest.fn(async (runs) => runs.map((r) => ok({ stderr: markerOf(r.source) ? `${markerOf(r.source)}\t1\ty=7\n${markerOf(r.source)}\t2\ty=9\n` : '' })));
+    const both = (over = {}) => ({ label: 'state', stdin: 'a', program: { kind: 'whatIfTrace', line: 3, find: 'x', replace: '7', pauseLine: 4, variables: ['y'], ...over } });
+    const { out } = await run([[both()], [both({ find: 'nothing' })]], runBatch);
+    const sent = runBatch.mock.calls[0][0];
+    expect(sent).toHaveLength(1);
+    expect(sent[0].source).toContain('int y = 7;');
+    expect(sent[0].source).toContain('harness_trace::emit("y", (y));');
+    expect(out[0].runs[0]).toEqual(expect.objectContaining({ kind: 'whatIfTrace', status: 'accepted', trace: { total: 2, stops: [expect.objectContaining({ stop: 1, text: 'y=7' }), expect.objectContaining({ stop: 2, text: 'y=9' })] } }));
+    expect(out[1].errors).toEqual([{ label: 'state', kind: 'whatIfTrace', stage: 'build', reason: 'the text to change is not on line 3' }]);
+  });
+
   test('a copy that cannot be built is a system error for that question only, is never run and is not counted', async () => {
     const runBatch = jest.fn(async (runs) => runs.map(() => ok()));
     const { out, counted } = await run([[trace({ pauseLine: 1 })], [whatIf({ find: 'nothing' })], [plain()]], runBatch);

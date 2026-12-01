@@ -86,7 +86,7 @@ async function claim({ userId, milestoneId, importId, now = Date.now() }) {
   if (typeof importId !== 'string' || !importId) throw new ValidationError('importId is required');
   if (await importedStore.findClaimedBy(userId)) throw new AppError('Your submission is already linked to your account', 409);
   const record = await importedStore.getRecord(importId);
-  if (!record.plan || !record.plan.form || record.plan.noPlan) throw new NotFoundError('Imported submission');
+  if (!record.plan || !record.plan.version || record.plan.noPlan) throw new NotFoundError('Imported submission');
   await importedStore.claimRecord(importId, userId, now);
   log.info('Student linked a submission', { userId, importId });
   return { claimed: true };

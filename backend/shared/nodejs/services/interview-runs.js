@@ -35,6 +35,7 @@ const NOTES = Object.freeze({
  *   { kind: 'plain' }                                             the student's code with header and driver
  *   { kind: 'trace', pauseLine, variables, expectStdout? }        the trace copy; the run result has `trace: { total, stops }`
  *   { kind: 'whatIf', line, find, replace }                       the changed copy
+ *   { kind: 'whatIfTrace', line, find, replace, pauseLine, variables }  the changed copy with a trace (what-if state); the run result has `trace`
  * Any program may also carry `header` and `studentSource`, which replace the harness header and the submitted code for that run only.
  * A copy that cannot be built, does not compile, or does not run to the end is a system error for THAT question only: it is added to
  * that question's `errors` ([{ label, kind, stage, reason }], present only when there is one), and the other questions still run. A
@@ -46,12 +47,13 @@ const BUILDERS = Object.freeze({
   plain: (h, code) => harnessBuilder.buildProgram({ header: h.header, driver: h.driver, studentSource: code }),
   trace: (h, code, p) => harnessBuilder.buildTraceProgram({ header: h.header, driver: h.driver, studentSource: code, pauseLine: p.pauseLine, variables: p.variables }),
   whatIf: (h, code, p) => harnessBuilder.buildWhatIfProgram({ header: h.header, driver: h.driver, studentSource: code, line: p.line, find: p.find, replace: p.replace }),
+  whatIfTrace: (h, code, p) => harnessBuilder.buildWhatIfTraceProgram({ header: h.header, driver: h.driver, studentSource: code, line: p.line, find: p.find, replace: p.replace, pauseLine: p.pauseLine, variables: p.variables }),
 });
 
 /** Why a copy did not compile, without any code or compiler text: our own prelude in the message means an unsupported variable type. */
 const compileReason = (kind, compileOutput) => {
-  if (kind === 'trace') return String(compileOutput || '').includes('harness_trace') ? 'trace: unsupported variable type' : 'trace copy did not compile';
-  return kind === 'whatIf' ? 'changed copy did not compile' : 'did not compile';
+  if (kind === 'trace' || kind === 'whatIfTrace') return String(compileOutput || '').includes('harness_trace') ? 'trace: unsupported variable type' : 'trace copy did not compile';
+  return kind === 'whatIf' || kind === 'whatIfTrace' ? 'changed copy did not compile' : 'did not compile';
 };
 
 /**
@@ -167,7 +169,7 @@ async function runAllQuestions({ code, questions, userId, interviewId, limits = 
       entry.kind = program.kind;
       if (program.kind !== 'plain' && result.status === 'compile_error') addError(q, run, 'compile', compileReason(program.kind, result.compileOutput));
       else if (program.kind !== 'plain' && result.status !== 'accepted') addError(q, run, 'run', result.status);
-      else if (program.kind === 'trace') {
+      else if (program.kind === 'trace' || program.kind === 'whatIfTrace') {
         const stops = harnessBuilder.parseAllStops(result.stderr, marker);
         entry.trace = { total: stops.length, stops: stops.slice(0, MAX_TRACE_STOPS_KEPT) };
         if (typeof program.expectStdout === 'string' && program.expectStdout.slice(0, MAX_STDOUT_CHARS) !== entry.stdout) {

@@ -1,5 +1,5 @@
 /**
- * The A2 pilot interview's questions, taken from a student's plan (version 3, the case design; built by backend/scripts/a2-import/plan.js and
+ * The A2 pilot interview's questions, taken from a student's plan (version 4, the case design; built by backend/scripts/a2-import/plan.js and
  * stored on the ImportedSubmissions record as `plan`). The plan decides everything that is asked; nothing here calls a model or runs code.
  *
  * What is stored on an interview is the plan WITHOUT the GitHub username (stripPlan) and a per-function log (initialLog). The username
@@ -12,7 +12,7 @@ const SOURCE = 'a2-pilot';
 const PROMPT_VERSION = 'host.a2';
 const THEME_ID = 'code';
 const THEME_TITLE = 'Questions about your code';
-const PLAN_VERSION = 3;
+const PLAN_VERSION = 4;
 
 /** A copy of the plan with every field that identifies a student removed. */
 function stripPlan(plan) {

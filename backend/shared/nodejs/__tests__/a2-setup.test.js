@@ -46,7 +46,7 @@ describe('permissions in template.yaml', () => {
 
   it('gives read (not write) access to ImportedSubmissions to the functions that need the record, and to no other function', () => {
     const readers = Object.keys(resources).filter((name) => resources[name].Type === 'AWS::Serverless::Function' && hasTableRead(name)).sort();
-    expect(readers).toEqual(['GetInterviewFunction', 'ListSubmissionInterviewsFunction', 'PrepareInterviewFunction', 'StartPracticeInterviewFunction', 'SubmitInterviewAnswerFunction']);
+    expect(readers).toEqual(['A2AdminInterviewsFunction', 'GetInterviewFunction', 'ListSubmissionInterviewsFunction', 'PrepareInterviewFunction', 'StartPracticeInterviewFunction', 'SubmitInterviewAnswerFunction']);
     Object.keys(resources).filter((name) => resources[name].Type === 'AWS::Serverless::Function').forEach((name) => {
       const crud = (resources[name].Properties.Policies || []).some((p) => p.DynamoDBCrudPolicy && p.DynamoDBCrudPolicy.TableName && p.DynamoDBCrudPolicy.TableName.Ref === 'ImportedSubmissionsTable');
       expect(crud).toBe(false);
@@ -54,7 +54,7 @@ describe('permissions in template.yaml', () => {
   });
 
   it('lets the functions that read an assessment read the Milestones table (a unit test with a mocked database cannot see a missing permission)', () => {
-    ['GetInterviewFunction', 'A2AdminIssuesFunction', 'A2StudentFunction'].forEach((fn) => {
+    ['GetInterviewFunction', 'A2AdminIssuesFunction', 'A2AdminInterviewsFunction', 'A2StudentFunction'].forEach((fn) => {
       const reads = (resources[fn].Properties.Policies || []).some((p) => (p.DynamoDBReadPolicy || p.DynamoDBCrudPolicy || {}).TableName === 'Milestones');
       expect({ fn, reads }).toEqual({ fn, reads: true });
     });
@@ -93,16 +93,16 @@ describe('the code the interview Lambdas ship', () => {
   it('lists the records with the fields an admin needs (and reads nothing else)', async () => {
     const store = require('../a2/imported-store');
     const send = jest.fn().mockResolvedValue({ Items: [
-      { importId: 'b', githubUsername: 'fakeuser02', status: 'ok', plan: { form: 'B' } },
+      { importId: 'b', githubUsername: 'fakeuser02', status: 'ok', plan: { version: 4 } },
       { importId: 'a', githubUsername: 'fakeuser01', status: 'no_version_before_deadline' },
     ] });
     class Scan { constructor(input) { this.input = input; } }
     const records = await store.listRecords({ ddb: { client: { send }, ScanCommand: Scan } });
     expect(records).toEqual([
-      { importId: 'a', githubUsername: 'fakeuser01', status: 'no_version_before_deadline', form: null, hasPlan: false },
-      { importId: 'b', githubUsername: 'fakeuser02', status: 'ok', form: 'B', hasPlan: true },
+      { importId: 'a', githubUsername: 'fakeuser01', status: 'no_version_before_deadline', hasPlan: false },
+      { importId: 'b', githubUsername: 'fakeuser02', status: 'ok', hasPlan: true },
     ]);
-    expect(send.mock.calls[0][0].input.ProjectionExpression).toBe('importId, githubUsername, #status, #plan.form, #plan.noPlan');
+    expect(send.mock.calls[0][0].input.ProjectionExpression).toBe('importId, githubUsername, #status, #plan.version, #plan.noPlan');
   });
 });
 
@@ -186,6 +186,21 @@ describe('the student side (A2StudentFunction) and the sweep', () => {
     expect(statementsOf('A2AdminIssuesFunction')).toHaveLength(0);
     expect(Object.values(resources.A2AbandonSweepFunction.Properties.Events).map((e) => e.Type)).toEqual(['Schedule']);
     expect(resources.A2AbandonSweepFunction.Properties.Policies).toEqual([{ DynamoDBCrudPolicy: { TableName: { Ref: 'InterviewsTable' } } }]);
+  });
+
+  it('the admin list of all student interviews: GET /a2/admin/interviews, admin only, with exactly four read permissions and nothing else', () => {
+    const fn = resources.A2AdminInterviewsFunction;
+    expect(fn.Properties.CodeUri).toBe('functions/a2/admin-interviews/');
+    const events = Object.values(fn.Properties.Events).map((e) => `${e.Properties.Method} ${e.Properties.Path}`).sort();
+    expect(events).toEqual(['GET /a2/admin/interviews', 'OPTIONS /a2/admin/interviews']);
+    const tables = fn.Properties.Policies.map((p) => {
+      expect(Object.keys(p)).toEqual(['DynamoDBReadPolicy']);
+      const name = p.DynamoDBReadPolicy.TableName;
+      return typeof name === 'string' ? name : name.Ref;
+    }).sort();
+    expect(tables).toEqual(['ImportedSubmissionsTable', 'InterviewsTable', 'Milestones', 'Users']);
+    expect(statementsOf('A2AdminInterviewsFunction')).toHaveLength(0);
+    expect(read('functions', 'a2', 'admin-interviews', 'index.js')).toContain('requireAdmin: true');
   });
 
   it('ImportedSubmissions has the claimedBy index', () => {

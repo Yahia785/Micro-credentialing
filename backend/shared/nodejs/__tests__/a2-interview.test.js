@@ -1,6 +1,6 @@
 // The interview-only flow of the A2 pilot (host.a2), the case design: start from an importId, the runtime truth, the main check and the clarify,
-// the four cases, the check of every kind of follow-up, the smaller code step and its identifier guard, the labels, and that the GitHub username
-// never reaches an interview record or a model.
+// the four cases, the check of every kind of follow-up (what-if output, what-if state, predict on buggy code), "don't know" and "explained, no value",
+// the labels, and that the GitHub username never reaches an interview record or a model.
 jest.mock('../db/interviews', () => require('./helpers/a2-memory').makeMemoryInterviews());
 jest.mock('../db/submissions');
 jest.mock('../db/milestones');
@@ -14,7 +14,6 @@ const { startPracticeInterview, prepareInterview, submitAnswer, getInterview } =
 const a2 = require('../services/a2-interview');
 const planConfig = require('../a2/plan-config');
 const { checkValue, judgeExplanation, compareValue, givesNoValue, CHECK_SYSTEM, JUDGE_SYSTEM } = require('../a2/check');
-const { writeSmallStep, unknownIdentifiers, valueAt } = require('../a2/follow-up');
 const { ValidationError } = require('../utils/errors');
 const { IMPORT_ID, USERNAME, CODE, formAPlan, brokenPlan, crapsQuestion, okRecord, MILESTONE, RUNTIME } = require('./helpers/a2-fixture');
 const { fakeRunBatch, fakeModel } = require('./helpers/a2-fakes');
@@ -22,7 +21,7 @@ const { fakeRunBatch, fakeModel } = require('./helpers/a2-fakes');
 const NOW = Date.parse('2026-02-01T10:00:00Z');
 const ADMIN = 'admin-1';
 const counter = () => jest.fn(async () => {});
-const changedWhen = (source) => source.includes('size_t start = 1;') || source.includes('? -2 : 1');
+const changedWhen = (source) => source.includes('size_t start = 1;') || source.includes('? -2 : 1') || source.includes('pos + 2');
 
 async function start(plan = formAPlan(), { runtime = RUNTIME, status } = {}) {
   importedStore.getRecord.mockResolvedValue(okRecord(plan));
@@ -54,10 +53,10 @@ beforeEach(() => {
 });
 
 describe('start from an importId', () => {
-  it('ties the interview to the importId (no submission), keeps the form and the plan, asks the first main question word for word', async () => {
+  it('ties the interview to the importId (no submission), keeps the plan, asks the first main question word for word', async () => {
     const { started } = await start();
     const meta = metaOf(started.interviewId);
-    expect(meta).toMatchObject({ importId: IMPORT_ID, form: 'A', interviewOnly: true, source: 'a2-pilot', isPractice: true, promptVersion: 'host.a2', userId: ADMIN });
+    expect(meta).toMatchObject({ importId: IMPORT_ID, interviewOnly: true, source: 'a2-pilot', isPractice: true, promptVersion: 'host.a2', userId: ADMIN });
     expect(meta).not.toHaveProperty('submissionId');
     expect(meta.configSnapshot.timeLimitMinutes).toBe(20);
     expect(started.question).toBe(formAPlan().questions[0].text);
@@ -86,29 +85,32 @@ describe('the runtime is the truth of the code answers', () => {
   it('runs only what can be asked: cases 2 and 4 for code that is wrong, cases 1 and 3 for code that is right', async () => {
     const { runBatch, id } = await start();
     const cmds = runBatch.calls.map((c) => `${c.cmd}${c.trace ? ' [trace]' : ''}`);
-    // reverseList (code wrong): the debug input and the material trace on the main input
-    expect(cmds).toEqual(expect.arrayContaining(['reverseList 3 5 8', 'reverseList 1 2 3 4 5', 'reverseList 1 2 3 4 5 [trace]']));
-    // splitString (code right): tracing, what-if, the main input and the material trace
-    expect(cmds).toEqual(expect.arrayContaining(['splitString , a,b,c [trace]', 'splitString , a,b,c', 'splitString , ,a,,b', 'splitString , ,a,,b [trace]']));
+    // reverseList (code wrong): the debug input, which is also the input of the predict on buggy code
+    expect(cmds).toEqual(expect.arrayContaining(['reverseList 3 5 8']));
+    expect(cmds).not.toContain('reverseList 1 2 3 4 5');
+    // splitString (code right): the what-if output, the what-if state (a plain and a trace run of the changed copy)
+    expect(cmds).toEqual(expect.arrayContaining(['splitString , a,b,c', 'splitString , a,b,c [trace]', 'splitString , ,a,,b', 'splitString , ,a,,b [trace]']));
     const truth = entryOf(id, SPLIT).truth;
-    expect(truth['case1.followUp1']).toMatchObject({ answer: 'piece="b"', source: 'runtime', mismatch: null });
-    expect(truth['case1.followUp2']).toMatchObject({ answer: '["x", "b", "c"]', source: 'runtime', mismatch: null });
-    expect(truth['case3.followUp1']).toMatchObject({ answer: '["", "a", "", "b"]', source: 'runtime' });
-    expect(truth.material).toMatchObject({ stops: ['piece=""', 'piece="a"', 'piece=""'], source: 'runtime', mismatch: null });
+    expect(truth['case1.followUp1']).toMatchObject({ answer: '["x", "b", "c"]', source: 'runtime', mismatch: null });
+    expect(truth['case1.followUp2']).toMatchObject({ answer: '3', source: 'runtime', mismatch: null });
+    expect(truth['case3.followUp1']).toMatchObject({ answer: '["a", "", "b"]', source: 'runtime' });
+    expect(truth['case3.followUp2']).toMatchObject({ answer: '3', source: 'runtime' });
     expect(entryOf(id, REV).truth['case2.followUp1']).toMatchObject({ answer: '[3, 5, 8]', source: 'runtime' });
-    // reverseList's swaps are the stops of the swap line on the main input
-    expect(entryOf(id, REV).truth.material.stops).toHaveLength(5);
+    expect(entryOf(id, REV).truth['case4.followUp2']).toMatchObject({ answer: '[3, 5, 8]', source: 'runtime' });
+    // a follow-up that needs manual is not run
+    expect(Object.keys(entryOf(id, CRAPS).truth).sort()).toEqual(['case1.followUp1', 'case3.followUp1']);
   });
 
   it('logs a mismatch flag when the runtime differs from the plan, and the check uses the runtime result', async () => {
-    const runtime = { ...RUNTIME, stops: { ...RUNTIME.stops, 'splitString , a,b,c': ['piece="a"', 'piece="c"'] } };
+    const runtime = { ...RUNTIME, stops: { ...RUNTIME.stops, 'splitString , a,b,c': ['start=0', 'start=4'] } };
     const { id } = await start(formAPlan(), { runtime });
-    expect(entryOf(id, SPLIT).truth['case1.followUp1']).toMatchObject({ answer: 'piece="c"', source: 'runtime', mismatch: { kind: 'runtime_differs_from_plan', plan: 'piece="b"', runtime: 'piece="c"' } });
+    expect(entryOf(id, SPLIT).truth['case1.followUp2']).toMatchObject({ answer: '4', source: 'runtime', mismatch: { kind: 'runtime_differs_from_plan', plan: '3', runtime: '4' } });
     goTo(id, SPLIT);
     const model = fakeModel();
     await answer(id, '"", "a", "", "b"', model);
-    await answer(id, 'c', model);
-    expect(pathOf(id, SPLIT)[1]).toMatchObject({ expected: 'piece="c"', expectedSource: 'code', result: 'right', mismatch: { kind: 'runtime_differs_from_plan' } });
+    await answer(id, '["x", "b", "c"]', model);
+    await answer(id, '4', model);
+    expect(pathOf(id, SPLIT)[2]).toMatchObject({ type: 'whatIfState', expected: '4', expectedSource: 'code', result: 'right', mismatch: { kind: 'runtime_differs_from_plan' } });
   });
 
   it('uses the plan\'s answer and says so when the program could not be run', async () => {
@@ -165,16 +167,17 @@ describe('the main question and the unclear answer', () => {
     const next = await answer(id, 'not sure, maybe 1 or 2', model);
     expect(pathOf(id, CRAPS)[1]).toMatchObject({ step: 'clarify', result: 'unclear' });
     expect(entryOf(id, CRAPS)).toMatchObject({ logicRight: false, case: 3 });
-    expect(next.question).toBe('What does your playCraps return for {2, 2, 3, 4}?');
+    expect(next.question).toBe(formAPlan().questions[2].cases.case3.followUp1.text);
     expect(entryOf(id, CRAPS).label).toBeNull();
   });
 });
 
 describe('the case', () => {
+  const plan = formAPlan();
   const routes = [
-    ['case 1: logic right, code right', CRAPS, '1', 1, 'What does your playCraps return for the dice values {2, 2, 1, 2, 3, 4}?'],
+    ['case 1: logic right, code right', CRAPS, '1', 1, plan.questions[2].cases.case1.followUp1.text],
     ['case 2: logic right, code wrong', REV, '2', 2, 'Your reverseList returns [3, 5, 8] for the vector {3, 5, 8}. Why does it give that instead of [8, 5, 3]?'],
-    ['case 3: logic wrong, code right', CRAPS, '0', 3, 'What does your playCraps return for {2, 2, 3, 4}?'],
+    ['case 3: logic wrong, code right', CRAPS, '0', 3, plan.questions[2].cases.case3.followUp1.text],
     ['case 4: logic wrong, code wrong', REV, '5', 4, 'To reverse {1, 2, 3} in place, how many swaps are needed?'],
   ];
   it.each(routes)('%s', async (_name, index, typed, expectedCase, firstFollowUp) => {
@@ -191,7 +194,7 @@ describe('the case', () => {
     plan.questions[2] = { ...crapsQuestion({ codeRight: null }), index: 3 };
     plan.questions[2].cases.case1 = { available: false, reason: 'no safe input was run' };
     plan.questions[2].cases.case3 = { available: false, reason: 'x' };
-    plan.questions[2].cases.case4 = { available: true, followUp1: { type: 'smallLogic', input: { cmd: 'playCraps 3 4', display: 'x' }, text: 'What does playCraps return for {3, 4}?', answerKey: '0', answerType: 'logic' }, followUp2: { type: 'smallStep', agentWritten: true, material: { available: false, private: true, reason: 'no safe input' } } };
+    plan.questions[2].cases.case4 = { available: true, followUp1: { type: 'smallLogic', input: { cmd: 'playCraps 3 4', display: 'x' }, text: 'What does playCraps return for {3, 4}?', answerKey: '0', answerType: 'logic' }, followUp2: { type: 'predictBuggy', unavailable: 'no safe input was run', needsManual: true } };
     const { id } = await start(plan);
     goTo(id, CRAPS);
     const next = await answer(id, '1', fakeModel()); // logic RIGHT
@@ -207,43 +210,64 @@ describe('the case', () => {
 });
 
 describe('the follow-up checks', () => {
-  it('case 1 tracing and what-if are checked against what their code does (the runtime); a wrong what-if answer is wrong', async () => {
+  it('case 1 what-if output and what-if state are checked against what their code does (the runtime); a wrong answer is wrong', async () => {
     const { id } = await start();
     goTo(id, SPLIT);
     const model = fakeModel();
     await answer(id, '"", "a", "", "b"', model);
-    const second = await answer(id, 'b', model);
-    expect(pathOf(id, SPLIT)[1]).toMatchObject({ step: 'followUp1', type: 'tracing', expected: 'piece="b"', expectedSource: 'code', result: 'right', method: 'compare' });
-    expect(second.question).toContain('Suppose line 11 of your splitString were changed');
+    const second = await answer(id, '["x", "b", "c"]', model);
+    expect(pathOf(id, SPLIT)[1]).toMatchObject({ step: 'followUp1', type: 'whatIf', expected: '["x", "b", "c"]', expectedSource: 'code', result: 'right', method: 'compare' });
+    expect(second.question).toContain('You put a breakpoint on line 14 and run the changed splitString');
     await answer(id, 'It would stay the same', model);
-    expect(pathOf(id, SPLIT)[2]).toMatchObject({ type: 'whatIf', expected: '["x", "b", "c"]', result: 'wrong' });
-    expect(entryOf(id, SPLIT).label).toBe('case 1 | trace: right | what-if: wrong');
+    expect(pathOf(id, SPLIT)[2]).toMatchObject({ type: 'whatIfState', expected: '3', expression: 'start', result: 'wrong' });
+    expect(entryOf(id, SPLIT).label).toBe('case 1 | what-if: right | what-if state: wrong');
   });
 
-  it('case 3: follow-up 1 is checked against their output on the main input, follow-up 2 against the private value that was asked', async () => {
+  it('"it stays the same" to a what-if is the value before the change: wrong when the change shows in the answer', async () => {
+    const { id } = await start();
+    goTo(id, SPLIT);
+    const model = fakeModel();
+    await answer(id, '"", "a", "", "b"', model);
+    await answer(id, 'It would stay the same', model);
+    expect(pathOf(id, SPLIT)[1]).toMatchObject({ type: 'whatIf', result: 'wrong', decidedBy: 'plain', modelUsed: false, before: '["a", "b", "c"]' });
+    expect(model.requests).toHaveLength(0);
+  });
+
+  it('a state answer may lead with the expression asked about ("start is 3")', async () => {
+    const { id } = await start();
+    goTo(id, SPLIT);
+    const model = fakeModel();
+    await answer(id, '"", "a", "", "b"', model);
+    await answer(id, '["x", "b", "c"]', model);
+    await answer(id, 'start is 3', model);
+    expect(pathOf(id, SPLIT)[2]).toMatchObject({ result: 'right', method: 'compare' });
+    expect(entryOf(id, SPLIT).label).toBe('case 1 | what-if: right | what-if state: right');
+  });
+
+  it('case 3: both follow-ups are what-if questions on their own code, checked against the runtime', async () => {
     const { id } = await start();
     goTo(id, SPLIT);
     const model = fakeModel();
     await answer(id, '"a", "b"', model); // logic wrong
-    await answer(id, '["", "a", "", "b"]', model);
-    expect(pathOf(id, SPLIT)[1]).toMatchObject({ type: 'predict', expected: '["", "a", "", "b"]', result: 'right' });
-    const step = pathOf(id, SPLIT)[2];
-    expect(step).toMatchObject({ type: 'smallStep', variable: 'piece', stop: 1, expected: '""', writtenByAgent: true });
-    await answer(id, '""', model);
+    await answer(id, '["a", "", "b"]', model);
+    expect(pathOf(id, SPLIT)[1]).toMatchObject({ type: 'whatIf', expected: '["a", "", "b"]', result: 'right' });
+    expect(pathOf(id, SPLIT)[2]).toMatchObject({ type: 'whatIfState', expected: '3', expression: 'start' });
+    await answer(id, '3', model);
     expect(pathOf(id, SPLIT)[2]).toMatchObject({ result: 'right' });
-    expect(entryOf(id, SPLIT).label).toBe('case 3 | predict: right | step: right');
+    expect(entryOf(id, SPLIT).label).toBe('case 3 | what-if: right | what-if state: right');
   });
 
-  it('case 4: the smaller logic question is checked against the spec key; the smaller code step against its private value', async () => {
+  it('case 4: the smaller logic question is checked against the spec key; predict on buggy code against what their code returns', async () => {
     const { id } = await start();
     const model = fakeModel();
     await answer(id, '5', model);
     await answer(id, '1', model);
     expect(pathOf(id)[1]).toMatchObject({ type: 'smallLogic', expected: '1', expectedSource: 'spec', result: 'right' });
-    expect(pathOf(id)[2]).toMatchObject({ type: 'smallStep', variable: 'left number', stop: 1, expected: '1' });
-    await answer(id, '7', model);
+    expect(pathOf(id)[2]).toMatchObject({ type: 'predictBuggy', expected: '[3, 5, 8]', expectedSource: 'code' });
+    expect(pathOf(id)[2].text).toContain('This question is about how your code behaves, not what the assignment asks for.');
+    await answer(id, '[8, 5, 3]', model); // what the assignment asks for, not what their code does
     expect(pathOf(id)[2].result).toBe('wrong');
-    expect(entryOf(id).label).toBe('case 4 | small logic: right | step: wrong');
+    expect(entryOf(id).label).toBe('case 4 | small logic: right | predict: wrong');
   });
 
   it('case 2: "why" and "which line" are judged by the checker model with their code, the input, their output and the spec answer, with the quote it relied on', async () => {
@@ -273,24 +297,35 @@ describe('the follow-up checks', () => {
 
   it('an unclear follow-up answer gets no clarify: it is logged as unclear and the interview moves on', async () => {
     const { id } = await start();
-    goTo(id, CRAPS);
+    goTo(id, SPLIT);
     const model = fakeModel();
-    await answer(id, '1', model);
-    const next = await answer(id, 'maybe 1 or 2, it depends', model);
-    expect(pathOf(id, CRAPS)[1].result).toBe('unclear');
-    expect(next.question).toContain('Suppose line 23 of your playCraps were changed'); // the next follow-up, not a clarify
-    expect(pathOf(id, CRAPS).filter((s) => s.step === 'clarify')).toHaveLength(0);
+    await answer(id, '"", "a", "", "b"', model);
+    const next = await answer(id, 'maybe it depends on the input', model);
+    expect(pathOf(id, SPLIT)[1].result).toBe('unclear');
+    expect(next.question).toContain('You put a breakpoint on line 14'); // the next follow-up, not a clarify
+    expect(pathOf(id, SPLIT).filter((s) => s.step === 'clarify')).toHaveLength(0);
   });
 
   it('a follow-up answer never gets its own follow-up: after follow-up 2 the next function begins', async () => {
     const { id } = await start();
+    goTo(id, SPLIT);
+    const model = fakeModel();
+    await answer(id, '"", "a", "", "b"', model);
+    await answer(id, '["x", "b", "c"]', model);
+    const last = await answer(id, '3', model);
+    expect(last.question).toBe(formAPlan().questions[2].text);
+    expect(pathOf(id, SPLIT).filter((s) => s.step.startsWith('followUp'))).toHaveLength(2);
+  });
+
+  it('a follow-up that needs manual is not asked: the function ends after the follow-up that is there', async () => {
+    const { id } = await start();
     goTo(id, CRAPS);
     const model = fakeModel();
     await answer(id, '1', model);
-    await answer(id, '1', model);
     const last = await answer(id, '1', model);
     expect(last).toEqual({ ended: true, status: 'completed' });
-    expect(pathOf(id, CRAPS).filter((s) => s.step.startsWith('followUp'))).toHaveLength(2);
+    expect(pathOf(id, CRAPS).filter((s) => s.step.startsWith('followUp'))).toHaveLength(1);
+    expect(entryOf(id, CRAPS).label).toBe('case 1 | what-if: right');
   });
 
   it('checkValue compares first and asks the model only when that is not clear', async () => {
@@ -302,100 +337,69 @@ describe('the follow-up checks', () => {
   });
 });
 
-describe('the smaller code step (the agent picks, the question comes from a template)', () => {
-  const material = formAPlan().questions[0].cases.case4.followUp2.material;
-  const q = formAPlan().questions[0];
-  const truth = { stops: material.stops };
-  const write = (reply, extra = {}) => writeSmallStep({ converseFn: fakeModel({ write: typeof reply === 'function' ? reply : () => reply }), modelId: 'm', code: CODE, q, caseNo: 4, material, truth, ...extra });
-  const good = { variable: 'left number', stop: 2 };
-  const TEMPLATE = /^You put a breakpoint on line \d+ and run \w+ on .+\. When it stops for the \d+(st|nd|rd|th) time, what is .+\?$/;
-
-  it('gets their function with line numbers and the private material, and picks one variable at one stop', async () => {
-    const model = fakeModel({ write: () => good });
-    const r = await writeSmallStep({ converseFn: model, modelId: 'm', code: CODE, q, caseNo: 4, material, truth });
-    expect(r).toMatchObject({ ok: true, variable: 'left number', expression: 'vec[i]', stop: 2, expected: '2' });
-    const message = model.requests[0].messages[0].content[0].text;
-    expect(message).toContain('<function_code>');
-    expect(message).toContain('3: void reverseList(vector<int>& vec) {');
-    expect(message).toContain('Variables you may choose');
-    expect(message).toContain('Stop 2: left number=2, right number=4');
-    expect(model.requests[0].temperature).toBe(0);
-    expect(message).not.toContain(USERNAME);
+describe('"don\'t know" and "explained, no value"', () => {
+  it.each(["I don't know", "I'm not sure", 'no idea', 'not sure about the exact answer', 'I do not know', 'dunno', 'Not sure, maybe half of them'])('"%s" says the student does not know', (text) => {
+    expect(a2.saysDontKnow(text)).toBe(true);
   });
 
-  it('the question is the breakpoint template: the line, the function, the input stated, the Kth stop and their own expression', async () => {
-    const r = await write(good);
-    expect(r.text).toBe(`You put a breakpoint on line ${material.line} and run reverseList on ${material.input.display}. When it stops for the 2nd time, what is vec[i]?`);
-    expect(r.text).toMatch(TEMPLATE);
-    // no friendly name of ours, and no value of the private material, in what the student sees
-    expect(r.text).not.toContain('left number');
-    expect(r.text).not.toMatch(/right number/);
-    const third = await write({ variable: 'right number', stop: 3 });
-    expect(third.text).toContain('3rd time, what is vec[vec.size() - 1 - i]?');
-    expect(third.expected).toBe('3');
+  it.each(['2', 'I think it is 2 but I am not sure', 'It depends on how the loop is written', 'not sure if it is "a" or "b"', 'it returns [1, 2]', 'maybe', 'I am not sure at all what the loop does when the vector is empty so I would need to look'])('"%s" is not a plain "don\'t know"', (text) => {
+    expect(a2.saysDontKnow(text)).toBe(false);
   });
 
-  it('whatever else the writer says is not used: free text, even a friendly name, never reaches the student', async () => {
-    const r = await write({ ...good, question: 'What is the left number when it runs for the second time and the value is 2?' });
-    expect(r.ok).toBe(true);
-    expect(r.text).toMatch(TEMPLATE);
-    expect(r.text).not.toContain('left number');
-  });
-
-  it('refuses an expression that is not in their function, then accepts the retry', async () => {
-    const foreign = { ...material, variables: [{ name: 'total', expr: 'runningTotal' }, ...material.variables] };
-    const r = await writeSmallStep({ converseFn: fakeModel({ write: ({ attempt }) => (attempt === 1 ? { variable: 'total', stop: 1 } : good) }), modelId: 'm', code: CODE, q, caseNo: 4, material: foreign, truth: { stops: material.stops.map((s) => `total=0, ${s}`) } });
-    expect(r.ok).toBe(true);
-    expect(r.calls).toHaveLength(2);
-    expect(r.expression).toBe('vec[i]');
-    expect(unknownIdentifiers('runningTotal + vec[i]', new Set(['vec', 'i']))).toEqual(['runningTotal']);
-    expect(unknownIdentifiers('vec[vec.size() - 1 - i]', new Set(['vec', 'i']))).toEqual([]);
-    expect(unknownIdentifiers('static_cast<int>(vec.size())', new Set(['vec']))).toEqual([]);
-  });
-
-  it('a name the material makes up is not known just because the material uses it: only their function counts', async () => {
-    const foreign = { ...material, variables: [{ name: 'total', expr: 'runningTotal' }] };
-    const r = await writeSmallStep({ converseFn: fakeModel({ write: () => ({ variable: 'total', stop: 1 }) }), modelId: 'm', code: CODE, q, caseNo: 4, material: foreign, truth: { stops: ['total=0', 'total=1'] } });
-    expect(r.ok).toBe(false);
-    expect(r.reason).toContain('runningTotal');
-  });
-
-  it('fails twice: follow-up 2 is skipped and the log says why', async () => {
-    const bad = { variable: 'counter', stop: 1 };
-    const r = await write(() => bad);
-    expect(r).toMatchObject({ ok: false, reason: expect.stringContaining('refused twice') });
-    expect(r.reason).toContain('counter');
-    // through the interview: the skipped step is on the path and the label says so
+  it('on the main question: no clarify, not right, so the case follows their code (case 3 for right code, case 4 for wrong code); the step and the label say "don\'t know"', async () => {
     const { id } = await start();
-    const model = fakeModel({ write: () => bad });
-    await answer(id, '5', model);
-    const last = await answer(id, '1', model);
-    expect(pathOf(id)[2]).toMatchObject({ step: 'followUp2', type: 'smallStep', skipped: expect.stringContaining('refused twice') });
-    expect(entryOf(id).label).toBe('case 4 | small logic: right | step: skipped');
-    expect(last.question).toBe(formAPlan().questions[1].text); // on to the next function
+    goTo(id, SPLIT);
+    const model = fakeModel();
+    const next = await answer(id, "I don't know", model);
+    expect(model.requests).toHaveLength(0);
+    expect(pathOf(id, SPLIT)[0]).toMatchObject({ step: 'main', result: "don't know", method: 'compare', decidedBy: 'dont-know', modelUsed: false });
+    expect(pathOf(id, SPLIT).filter((s) => s.step === 'clarify')).toHaveLength(0);
+    expect(entryOf(id, SPLIT)).toMatchObject({ logicRight: false, case: 3, clarified: false });
+    expect(next.question).toBe(formAPlan().questions[1].cases.case3.followUp1.text);
+    await answer(id, '["a", "", "b"]', model);
+    await answer(id, 'no idea', model);
+    expect(pathOf(id, SPLIT)[2]).toMatchObject({ type: 'whatIfState', result: "don't know" });
+    expect(entryOf(id, SPLIT).label).toBe("case 3 | main: don't know | what-if: right | what-if state: don't know");
+    goTo(id, REV);
+    await answer(id, "I'm not sure", model);
+    expect(entryOf(id, REV)).toMatchObject({ logicRight: false, case: 4 });
   });
 
-  it.each([
-    ['a variable that is not listed', { ...good, variable: 'counter' }, 'not one of the listed'],
-    ['a stop that does not exist', { ...good, stop: 9 }, 'does not exist'],
-    ['a stop that is not a number', { ...good, stop: 'second' }, 'does not exist'],
-    ['a reply that is not a JSON object', 'I would ask about the left number', 'not a JSON object'],
-  ])('refuses %s', async (_name, reply, why) => {
-    const r = await write(() => reply);
-    expect(r.ok).toBe(false);
-    expect(r.reason).toContain(why);
+  it('a "don\'t know" after the clarify question counts as not right too, and the label says it', async () => {
+    const { id } = await start();
+    goTo(id, CRAPS);
+    const model = fakeModel();
+    await answer(id, 'Somebody wins at some point', model);
+    await answer(id, 'I do not know', model);
+    expect(pathOf(id, CRAPS)[1]).toMatchObject({ step: 'clarify', result: "don't know" });
+    expect(entryOf(id, CRAPS)).toMatchObject({ logicRight: false, case: 3, clarified: true });
+    await answer(id, '1', model);
+    expect(entryOf(id, CRAPS).label).toBe("case 3 (clarified) | main: don't know | what-if: right");
   });
 
-  it('refuses a pick when the material has no input to state', async () => {
-    const r = await writeSmallStep({ converseFn: fakeModel({ write: () => good }), modelId: 'm', code: CODE, q, caseNo: 4, material: { ...material, input: { display: '' } }, truth });
-    expect(r.ok).toBe(false);
-    expect(r.reason).toContain('no input');
+  it('a value with a hedge keeps the hedge rule of the value check (it is not "don\'t know")', async () => {
+    const { id } = await start();
+    goTo(id, CRAPS);
+    await answer(id, 'maybe 1', fakeModel());
+    expect(pathOf(id, CRAPS)[0].result).not.toBe("don't know");
   });
 
-  it('valueAt reads one variable of a stop, names with spaces included', () => {
-    expect(valueAt('left number=1, right number=5', 'right number')).toBe('5');
-    expect(valueAt('piece=""', 'piece')).toBe('""');
-    expect(valueAt('piece="a"', 'other')).toBeNull();
+  it('an explanation with no value: the clarify question is asked as before and the step is labelled "explained, no value"', async () => {
+    const { id } = await start();
+    goTo(id, SPLIT);
+    const model = fakeModel();
+    const next = await answer(id, 'The function scans the string and cuts it at each delimiter into separate pieces', model);
+    expect(pathOf(id, SPLIT)[0]).toMatchObject({ step: 'main', result: 'unclear', decidedBy: 'extracted', label: 'explained, no value' });
+    expect(next.question).toBe('Can you give the exact result?');
+    expect(entryOf(id, SPLIT).clarified).toBe(true);
+    expect(model.kinds.extract).toBe(1);
+  });
+
+  it('a short answer with no value, or a hedge, is not "explained, no value"', async () => {
+    const { id } = await start();
+    goTo(id, CRAPS);
+    await answer(id, 'Somebody wins at some point', fakeModel());
+    expect(pathOf(id, CRAPS)[0].label).toBeUndefined();
   });
 });
 
@@ -405,7 +409,7 @@ describe('unclear stays unclear in every final label', () => {
     expect(a2.labelOf({ hasFollowUps: true, kind: 'logic', case: 2, clarified: false, path: [step('main', 'logic', 'right'), step('followUp1', 'debug', 'unclear'), step('followUp2', 'change', 'unclear')] })).toBe('case 2 | why: unclear | line: unclear');
   });
   it('the logic answer still unclear after the clarify is said in the label, and a skipped step stays skipped', () => {
-    expect(a2.labelOf({ hasFollowUps: true, kind: 'logic', case: 4, clarified: true, path: [step('main', 'logic', 'unclear'), step('clarify', 'logic', 'unclear'), step('followUp1', 'smallLogic', 'unclear'), step('followUp2', 'smallStep', null, { skipped: 'x' })] })).toBe('case 4 (clarified) | main: unclear | small logic: unclear | step: skipped');
+    expect(a2.labelOf({ hasFollowUps: true, kind: 'logic', case: 4, clarified: true, path: [step('main', 'logic', 'unclear'), step('clarify', 'logic', 'unclear'), step('followUp1', 'smallLogic', 'unclear'), step('followUp2', 'predictBuggy', null, { skipped: 'x' })] })).toBe('case 4 (clarified) | main: unclear | small logic: unclear | predict: skipped');
   });
   it('compile error and no code: unclear', () => {
     expect(a2.labelOf({ hasFollowUps: false, kind: 'compileError', path: [step('main', 'compile', 'unclear')] })).toBe('compile error: unclear');
@@ -418,8 +422,8 @@ describe('a hedge is unclear, never wrong', () => {
     'It depends on the point number',
     'A few, it depends on how the loop is written',
     'Somebody wins at some point',
-    'Not sure, maybe half of them',
-    'A list with the letters in it, not sure about the empty ones',
+    'It depends, maybe half of them',
+    'A list with the letters in it, maybe some empty ones',
   ];
   it.each(HEDGES)('"%s" is unclear without asking the model', async (text) => {
     expect(givesNoValue(text)).toBe(true);
@@ -443,7 +447,7 @@ describe('a hedge is unclear, never wrong', () => {
     const first = await answer(id, 'A few, it depends on how the loop is written', model);
     expect(first.question).toBe(formAPlan().questions[0].clarify);
     expect(pathOf(id)[0]).toMatchObject({ step: 'main', result: 'unclear', method: 'compare' });
-    await answer(id, 'Not sure, maybe half of them', model);
+    await answer(id, 'It depends, maybe half of them', model);
     expect(pathOf(id)[1]).toMatchObject({ step: 'clarify', result: 'unclear' });
     expect(entryOf(id)).toMatchObject({ logicRight: false, case: 4, clarified: true });
     expect(model.requests).toHaveLength(0);
@@ -500,7 +504,7 @@ describe('the final labels', () => {
     const q2 = await answer(id, "The compiler says expected ';' before '}' token on that line", model);
     expect(entryOf(id, 0).label).toBe('compile error: right');
     expect(q2.question).toBe(brokenPlan().questions[1].text);
-    const q3 = await answer(id, 'It splits at each comma, not sure how many pieces', model); // a hedge: unclear stays unclear, and no clarify for a logic-only question
+    const q3 = await answer(id, 'It splits at each comma, it depends how many pieces', model); // a hedge: unclear stays unclear, and no clarify for a logic-only question
     expect(entryOf(id, 1).label).toBe('no code: unclear');
     expect(pathOf(id, 1).filter((s) => s.step === 'clarify')).toHaveLength(0);
     expect(q3.question).toBe(brokenPlan().questions[2].text);
@@ -523,18 +527,17 @@ describe('the final labels', () => {
     await answer(id, 'Somebody wins at some point', model);
     await answer(id, '1', model);
     await answer(id, '1', model);
-    await answer(id, '1', model);
-    expect(entryOf(id, CRAPS).label).toBe('case 1 (clarified) | predict: right | what-if: right');
+    expect(entryOf(id, CRAPS).label).toBe('case 1 (clarified) | what-if: right');
   });
 
   it('a whole interview ends with a label for every function, in a fixed short form', async () => {
     const { id } = await start();
     const model = fakeModel();
-    const typed = ['2', 'The loop runs to vec.size() so every pair is swapped twice', 'I would change the loop bound on line 4', '"", "a", "", "b"', 'b', '["x", "b", "c"]', '1', '1', '1'];
+    const typed = ['2', 'The loop runs to vec.size() so every pair is swapped twice', 'I would change the loop bound on line 4', '"", "a", "", "b"', '["x", "b", "c"]', '3', '1', '1'];
     let last;
     for (const text of typed) last = await answer(id, text, model);
     expect(last).toEqual({ ended: true, status: 'completed' });
-    expect(metaOf(id).a2Log.map((e) => e.label)).toEqual(['case 2 | why: right | line: right', 'case 1 | trace: right | what-if: right', 'case 1 | predict: right | what-if: right']);
+    expect(metaOf(id).a2Log.map((e) => e.label)).toEqual(['case 2 | why: right | line: right', 'case 1 | what-if: right | what-if state: right', 'case 1 | what-if: right']);
     expect(metaOf(id).status).toBe('completed');
   });
 });
@@ -553,7 +556,7 @@ describe('what a student, an admin and a model see', () => {
     const { id } = await start();
     await answer(id, '2', fakeModel());
     const { interview } = await getInterview({ userId: ADMIN, interviewId: id, isAdmin: true, now: NOW + 9000 });
-    expect(interview.a2).toMatchObject({ importId: IMPORT_ID, form: 'A' });
+    expect(interview.a2).toMatchObject({ importId: IMPORT_ID });
     expect(interview.a2.questions[0]).toMatchObject({ function: 'reverseList', case: 2, caseMeaning: 'right idea, buggy code', codeRight: false });
     expect(interview.a2.questions[0].path[0]).toMatchObject({ step: 'main', result: 'right', expected: '2', expectedSource: 'spec' });
     expect(interview).not.toHaveProperty('a2Plan');
@@ -563,8 +566,8 @@ describe('what a student, an admin and a model see', () => {
   it('no model request holds the GitHub username or the import id', async () => {
     const { id } = await start();
     const model = fakeModel();
-    await answer(id, '5', model);
-    await answer(id, '1', model);
+    await answer(id, '2', model);
+    await answer(id, 'The loop runs to vec.size() so every pair is swapped twice', model); // the judge of case 2 is asked
     expect(model.requests.length).toBeGreaterThan(0);
     const sent = JSON.stringify(model.requests);
     expect(sent).not.toContain(USERNAME);
@@ -585,9 +588,9 @@ describe('case 2 is the only case that shows their output and the spec answer', 
   it('in the questions the engine asks: no other step states their output, the spec answer or a private value', async () => {
     const { id } = await start();
     const model = fakeModel();
-    for (const text of ['5', '1', '1']) await answer(id, text, model); // case 4 path: small logic, step
+    for (const text of ['5', '1', '1']) await answer(id, text, model); // case 4 path: small logic, predict on buggy code
     const asked = pathOf(id).filter((s) => s.step !== 'main').map((s) => s.text).join(' ');
-    ['[3, 5, 8]', '[8, 5, 3]', 'left number=1', 'right number=5'].forEach((secret) => expect(asked).not.toContain(secret));
+    ['[3, 5, 8]', '[8, 5, 3]'].forEach((secret) => expect(asked).not.toContain(secret));
   });
 });
 
@@ -827,6 +830,8 @@ describe('the line about quotes under string answers', () => {
     expect(hintFor(withLine, { expected: '"", "a"', fn: 'splitString', type: 'predict' })).toBe(LINE);
     expect(hintFor(withLine, { expected: '"a"', fn: 'splitString', type: 'smallLogic' })).toBe(LINE);
     expect(hintFor(withLine, { expected: '[]', fn: 'splitString', type: 'whatIf' })).toBe(LINE);
+    expect(hintFor(withLine, { expected: '"ab"', fn: 'splitString', type: 'whatIfState' })).toBe(LINE);
+    expect(hintFor(withLine, { expected: '3', fn: 'splitString', type: 'whatIfState' })).toBeNull();
     expect(hintFor(withLine, { expected: '[]', fn: 'reverseList', type: 'whatIf' })).toBeNull();
     expect(hintFor(withLine, { expected: '3', fn: 'reverseList', type: 'predict' })).toBeNull();
     expect(hintFor(withLine, { expected: 'the cause is "x"', fn: 'splitString', type: 'debug' })).toBeNull();

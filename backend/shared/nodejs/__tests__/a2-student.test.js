@@ -28,7 +28,7 @@ beforeEach(() => {
   getMilestone.mockResolvedValue({ ...MILESTONE });
   getUser.mockResolvedValue({ userId: U1, role: 'student', name: 'Sam', email: 's@example.com' });
   importedStore.findClaimedBy.mockResolvedValue(null);
-  importedStore.findByUsername.mockResolvedValue({ importId: IMPORT_ID, status: 'ok', form: 'A', hasPlan: true });
+  importedStore.findByUsername.mockResolvedValue({ importId: IMPORT_ID, status: 'ok', hasPlan: true });
   importedStore.getRecord.mockResolvedValue(okRecord(formAPlan()));
   importedStore.getCode.mockResolvedValue({ code: CODE, header: null });
 });
@@ -68,7 +68,7 @@ describe('who can see the assessment', () => {
 describe('the username lookup', () => {
   it('matches a username in any case, with spaces around it (the index holds it lowercase)', async () => {
     const real = jest.requireActual('../a2/imported-store');
-    const send = jest.fn(async () => ({ Items: [{ importId: IMPORT_ID, status: 'ok', plan: { form: 'A' } }] }));
+    const send = jest.fn(async () => ({ Items: [{ importId: IMPORT_ID, status: 'ok', plan: { version: 4 } }] }));
     const ddb = { client: { send }, QueryCommand: function QueryCommand(input) { this.input = input; } };
     const found = await real.findByUsername('  Alice-Dev ', { ddb });
     expect(send.mock.calls[0][0].input).toMatchObject({ IndexName: 'GithubUsernameIndex', ExpressionAttributeValues: { ':u': 'alice-dev' } });
@@ -82,7 +82,7 @@ describe('the username lookup', () => {
   });
 
   it('found: says which version of the code it is (short commit hash and the commit date), from the import record only', async () => {
-    importedStore.findByUsername.mockResolvedValue({ importId: IMPORT_ID, status: 'ok', form: 'A', hasPlan: true, commitHash: 'a1b2c3d4e5f60718', commitDate: '2026-01-30T20:15:00Z' });
+    importedStore.findByUsername.mockResolvedValue({ importId: IMPORT_ID, status: 'ok', hasPlan: true, commitHash: 'a1b2c3d4e5f60718', commitDate: '2026-01-30T20:15:00Z' });
     const out = await student.lookup({ userId: U1, milestoneId: M, username: 'Someone', now: NOW });
     expect(out.codeVersion).toEqual({ hash: 'a1b2c3d', date: '2026-01-30T20:15:00Z' });
   });
@@ -105,7 +105,7 @@ describe('the username lookup', () => {
   });
 
   it('a record without an interview plan counts as not found', async () => {
-    importedStore.findByUsername.mockResolvedValue({ importId: IMPORT_ID, status: 'no_version_before_deadline', form: null, hasPlan: false });
+    importedStore.findByUsername.mockResolvedValue({ importId: IMPORT_ID, status: 'no_version_before_deadline', hasPlan: false });
     expect((await student.lookup({ userId: U1, milestoneId: M, username: 'x', now: NOW })).found).toBe(false);
     expect(interviews.misses[0].reason).toBe('no_interview_plan');
   });

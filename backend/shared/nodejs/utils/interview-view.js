@@ -237,7 +237,7 @@ function toAdminInterview(meta, turns, { code = null, now = Date.now() } = {}) {
   return {
     ...fields,
     // interview-only (A2 pilot): what was logged for every main question (the plan is not repeated here). null for the other interviews.
-    a2: Array.isArray(a2Log) ? { importId: meta.importId || null, form: meta.form || null, questions: a2Log } : null,
+    a2: Array.isArray(a2Log) ? { importId: meta.importId || null, questions: a2Log } : null,
     prepareStatus: meta.prepareStatus || 'ready',
     // host.v7: what the analysis of the code found, the runs the agent chose (with its reasons) and what the calls cost; null for other versions
     analysis: meta.analysis || null,
