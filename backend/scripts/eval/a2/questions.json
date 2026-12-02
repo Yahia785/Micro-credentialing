@@ -331,6 +331,57 @@
     "mode": ["mode 3 1 3 1", "mode 1 1 2 2 2 3", "mode 9 2 9 4"]
   },
   "clarify": "Can you give the exact result?",
+  "backupQuestions": {
+    "reverseList": [
+      {
+        "id": "B1",
+        "question": "Suppose reverseList were declared void reverseList(vector<int> vec), without the &. You call it on a vector holding {1, 2, 3}, then print that vector. What is printed?",
+        "key": "[1, 2, 3]"
+      },
+      {
+        "id": "B2",
+        "question": "Inside reverseList you write int& first = vec[0]; first = 99; The vector held {1, 2, 3}. What does it hold now?",
+        "key": "[99, 2, 3]"
+      }
+    ],
+    "splitString": [
+      {
+        "id": "B1",
+        "question": "Inside splitString, str is \"abcdefg\". What does str.substr(2, 3) return?",
+        "key": "\"cde\""
+      },
+      {
+        "id": "B2",
+        "question": "Inside splitString, str is \"ab,cd,e\". What does str.find(',') return?",
+        "key": "2"
+      }
+    ],
+    "playCraps": [
+      {
+        "id": "B1",
+        "question": "Inside playCraps, the loop is for (int i = 2; i < rolls.size(); i += 2). For a vector of size 6, which values does i take?",
+        "key": "2, 4"
+      },
+      {
+        "id": "B2",
+        "question": "Inside playCraps, sum is an int holding 7. What is sum / 2?",
+        "key": "3"
+      }
+    ],
+    "mode": [
+      {
+        "id": "B1",
+        "question": "v is {4, 1, 4, 4, 2}. A loop starts with count = 0, runs j from 1 to the end, and does if (v[j] == v[0]) count++; What is count at the end?",
+        "key": "2"
+      },
+      {
+        "id": "B2",
+        "question": "vector<int> counts(5); What is counts[3] before anything is assigned?",
+        "key": "0"
+      }
+    ]
+  },
+  "backupNote": "Fixed C++ concept questions asked at run time in place of a follow-up the plan marks needs-manual (B1 for the first such slot of a function, B2 for the second, never the same one twice to one student). Not about the student's code; graded against the key like any value answer; no code is run. The runtime reads a copy of backupQuestions from shared/nodejs/a2/assets/backups.json (a test keeps the two equal). The plan does not hold them.",
   "valueHint": "Write each piece in double quotes, for example \"x\", \"y\". Write an empty piece as \"\".",
   "caseTemplates": {
     "debug": "Your {function} returns {output} for {input}. Why does it give that instead of {spec}?",

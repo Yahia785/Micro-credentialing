@@ -1,0 +1,50 @@
+{
+  "reverseList": [
+    {
+      "id": "B1",
+      "question": "Suppose reverseList were declared void reverseList(vector<int> vec), without the &. You call it on a vector holding {1, 2, 3}, then print that vector. What is printed?",
+      "key": "[1, 2, 3]"
+    },
+    {
+      "id": "B2",
+      "question": "Inside reverseList you write int& first = vec[0]; first = 99; The vector held {1, 2, 3}. What does it hold now?",
+      "key": "[99, 2, 3]"
+    }
+  ],
+  "splitString": [
+    {
+      "id": "B1",
+      "question": "Inside splitString, str is \"abcdefg\". What does str.substr(2, 3) return?",
+      "key": "\"cde\""
+    },
+    {
+      "id": "B2",
+      "question": "Inside splitString, str is \"ab,cd,e\". What does str.find(',') return?",
+      "key": "2"
+    }
+  ],
+  "playCraps": [
+    {
+      "id": "B1",
+      "question": "Inside playCraps, the loop is for (int i = 2; i < rolls.size(); i += 2). For a vector of size 6, which values does i take?",
+      "key": "2, 4"
+    },
+    {
+      "id": "B2",
+      "question": "Inside playCraps, sum is an int holding 7. What is sum / 2?",
+      "key": "3"
+    }
+  ],
+  "mode": [
+    {
+      "id": "B1",
+      "question": "v is {4, 1, 4, 4, 2}. A loop starts with count = 0, runs j from 1 to the end, and does if (v[j] == v[0]) count++; What is count at the end?",
+      "key": "2"
+    },
+    {
+      "id": "B2",
+      "question": "vector<int> counts(5); What is counts[3] before anything is assigned?",
+      "key": "0"
+    }
+  ]
+}

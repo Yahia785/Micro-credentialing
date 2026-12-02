@@ -15,6 +15,10 @@
  *   3b. Every value answer (the main question, the clarify, what-if output, what-if state, predict on buggy code, the step question) also gets
  *      two flags, matchesSpec and matchesCode: does the value the student gave equal the spec's answer for the input, and what their code gives
  *      for it. 'yes', 'no' or 'no value'. They are information for the review page; right or wrong is still decided as above.
+ *   3c. A follow-up the plan marks needs-manual (it could not be prepared for this student's code) is not skipped: the function's fixed backup
+ *      question is asked in its place (B1 for the first such slot, B2 for the second, never the same one twice to one student). A backup is a
+ *      C++ concept question with a fixed key (a2/assets/backups.json, kept equal to questions.json by a test), graded like any value answer
+ *      (plain comparison, the reader as the fallback), flagged matchesKey, and no code is run. The plan does not hold the backups.
  *   4. An answer that only says the student does not know ("I don't know", "not sure", "no idea") gets the verdict "don't know": no clarify
  *      question, it counts as not right for the routing, and "don't know" is its label. An answer with no value that explains (the reader finds
  *      no final value in more than a few words) keeps the clarify question and carries the label "explained, no value" on its step.
@@ -29,6 +33,7 @@ const engine = require('../agent/interview-engine');
 const splitV6 = require('../agent/split-agent-v6');
 const bedrock = require('../agent/bedrock-client');
 const planConfig = require('../a2/plan-config');
+const BACKUPS = require('../a2/assets/backups.json');
 const { checkValue, checkMainAnswer, judgeExplanation, checkCraps, matchFlags, VERDICT } = require('../a2/check');
 const { ValidationError } = require('../utils/errors');
 
@@ -108,7 +113,7 @@ const sumUsage = (...parts) => parts.reduce((total, u) => (u ? {
 
 /** The result words of the log: right, partly, wrong, unclear. */
 const RESULT = Object.freeze({ [VERDICT.CORRECT]: 'right', [VERDICT.PARTLY]: 'partly', [VERDICT.WRONG]: 'wrong', [VERDICT.UNCLEAR]: 'unclear', [DONT_KNOW]: "don't know" });
-const SHORT = Object.freeze({ whatIf: 'what-if', whatIfState: 'what-if state', predictBuggy: 'predict', debug: 'why', change: 'change', stepQuestion: 'step' });
+const SHORT = Object.freeze({ whatIf: 'what-if', whatIfState: 'what-if state', predictBuggy: 'predict', debug: 'why', change: 'change', stepQuestion: 'step', backup: 'backup' });
 
 const DONT_KNOW_PHRASE = /\b(?:i\s*(?:do\s*not|don'?t|dont)\s*know|(?:do\s*not|don'?t|dont)\s*know|no\s*(?:idea|clue)|(?:i\s*am|i'?m|im)?\s*not\s*(?:really\s*)?(?:sure|certain)|(?:i\s*am|i'?m|im)\s*unsure|unsure|dunno)\b/i;
 const MAX_DONT_KNOW_WORDS = 8;
@@ -180,7 +185,7 @@ async function checkStep({ step, q, entry, code, converseFn, modelId, theirOutpu
   return checkValue({ kind: 'predict', expected: step.expected, question: step.text, answer, converseFn, modelId, before: step.before === undefined ? null : step.before, asked: [step.expression].filter(Boolean) });
 }
 
-const VALUE_STEPS = new Set(['logic', 'whatIf', 'whatIfState', 'predictBuggy', 'stepQuestion']);
+const VALUE_STEPS = new Set(['logic', 'whatIf', 'whatIfState', 'predictBuggy', 'stepQuestion', 'backup']);
 const codeValueOf = (theirCode) => (theirCode && theirCode.status === 'ok' && theirCode.output !== null && theirCode.output !== undefined ? String(theirCode.output) : null);
 
 /**
@@ -189,6 +194,11 @@ const codeValueOf = (theirCode) => (theirCode && theirCode.status === 'ok' && th
  */
 async function flagsOf({ step, q, checked, converseFn, modelId }) {
   if (step.kind === 'compile' || !VALUE_STEPS.has(step.type)) return { flags: {} };
+  if (step.type === 'backup') {
+    // one flag, against the key; there is no spec answer for the input and no code of theirs to compare with
+    const found = await matchFlags({ answer: step.studentAnswer, checked, targets: { spec: step.expected, code: null }, question: step.text, converseFn, modelId });
+    return { flags: found.flags.matchesSpec ? { matchesKey: found.flags.matchesSpec } : {}, usage: found.usage };
+  }
   if (step.type === 'stepQuestion' && step.compare === 'craps') {
     const said = checked.verdict === DONT_KNOW || checked.verdict === VERDICT.UNCLEAR ? 'no value' : checked.verdict === VERDICT.CORRECT ? 'yes' : 'no';
     return { flags: { matchesSpec: said } };
@@ -261,8 +271,21 @@ async function answerStep({ meta, turns, answer, code, converseFn = bedrock.conv
   /** The follow-up `n` (1 or 2) of the case, as the plan prepared it; follow-up 1 that is not available hands over to follow-up 2. */
   const askNext = async (n) => {
     const co = q.cases[`case${entry.case}`];
+    // the next backup of this function that this student has not been asked yet
+    const nextBackup = () => {
+      const asked = new Set(log.filter((e) => e.function === q.function).flatMap((e) => e.path).filter((s) => s.type === 'backup').map((s) => s.backupId));
+      return (BACKUPS[q.function] || []).find((b) => !asked.has(b.id)) || null;
+    };
     for (let k = n; k <= 2; k += 1) {
       const f = co && co.available ? co[`followUp${k}`] : null;
+      if (f && f.unavailable && f.needsManual) {
+        const backup = nextBackup();
+        if (backup) {
+          return askStep({
+            step: `followUp${k}`, kind: 'concept', type: 'backup', backupId: backup.id, text: backup.question, expected: backup.key, expectedSource: 'key', studentAnswer: null, result: null,
+          }, `case ${entry.case}: follow-up ${k} needs manual, asked backup ${backup.id}`);
+        }
+      }
       if (!f || f.unavailable) continue;
       const base = { step: `followUp${k}`, type: f.type, studentAnswer: null, result: null };
       const truth = entry.truth[`case${entry.case}.followUp${k}`];

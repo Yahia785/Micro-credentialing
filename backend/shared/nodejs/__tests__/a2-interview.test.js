@@ -321,15 +321,17 @@ describe('the follow-up checks', () => {
     expect(pathOf(id, SPLIT).filter((s) => s.step.startsWith('followUp'))).toHaveLength(2);
   });
 
-  it('a follow-up that needs manual is not asked: the function ends after the follow-up that is there', async () => {
+  it('a follow-up that needs manual is replaced by the backup question of the function (the fixed question, not skipped)', async () => {
     const { id } = await start();
     goTo(id, CRAPS);
     const model = fakeModel();
     await answer(id, '1', model);
-    const last = await answer(id, '1', model);
+    const backup = await answer(id, '1', model);
+    expect(backup.question).toBe('Inside playCraps, the loop is for (int i = 2; i < rolls.size(); i += 2). For a vector of size 6, which values does i take?');
+    const last = await answer(id, '2, 4', model);
     expect(last).toEqual({ ended: true, status: 'completed' });
-    expect(pathOf(id, CRAPS).filter((s) => s.step.startsWith('followUp'))).toHaveLength(1);
-    expect(entryOf(id, CRAPS).label).toBe('case 1 | what-if: right');
+    expect(pathOf(id, CRAPS).filter((s) => s.step.startsWith('followUp'))).toHaveLength(2);
+    expect(entryOf(id, CRAPS).label).toBe('case 1 | what-if: right | backup: right');
   });
 
   it('checkValue compares first and asks the model only when that is not clear', async () => {
@@ -378,7 +380,8 @@ describe('"don\'t know" and "explained, no value"', () => {
     expect(pathOf(id, CRAPS)[1]).toMatchObject({ step: 'clarify', result: "don't know" });
     expect(entryOf(id, CRAPS)).toMatchObject({ logicRight: false, case: 3, clarified: true });
     await answer(id, '1', model);
-    expect(entryOf(id, CRAPS).label).toBe("case 3 (clarified) | main: don't know | what-if: right");
+    await answer(id, '2, 4', model);
+    expect(entryOf(id, CRAPS).label).toBe("case 3 (clarified) | main: don't know | what-if: right | backup: right");
   });
 
   it('a value with a hedge keeps the hedge rule of the value check (it is not "don\'t know")', async () => {
@@ -539,17 +542,18 @@ describe('the final labels', () => {
     await answer(id, 'Somebody wins at some point', model);
     await answer(id, '1', model);
     await answer(id, '1', model);
-    expect(entryOf(id, CRAPS).label).toBe('case 1 (clarified) | what-if: right');
+    await answer(id, '2, 4', model);
+    expect(entryOf(id, CRAPS).label).toBe('case 1 (clarified) | what-if: right | backup: right');
   });
 
   it('a whole interview ends with a label for every function, in a fixed short form', async () => {
     const { id } = await start();
     const model = fakeModel();
-    const typed = ['2', 'The loop runs to vec.size() so every pair is swapped twice', 'I would change the loop bound on line 4', '"", "a", "", "b"', '["x", "b", "c"]', '3', '1', '1'];
+    const typed = ['2', 'The loop runs to vec.size() so every pair is swapped twice', 'I would change the loop bound on line 4', '"", "a", "", "b"', '["x", "b", "c"]', '3', '1', '1', '2, 4'];
     let last;
     for (const text of typed) last = await answer(id, text, model);
     expect(last).toEqual({ ended: true, status: 'completed' });
-    expect(metaOf(id).a2Log.map((e) => e.label)).toEqual(['case 2 | why: right | change: right', 'case 1 | what-if: right | what-if state: right', 'case 1 | what-if: right']);
+    expect(metaOf(id).a2Log.map((e) => e.label)).toEqual(['case 2 | why: right | change: right', 'case 1 | what-if: right | what-if state: right', 'case 1 | what-if: right | backup: right']);
     expect(metaOf(id).status).toBe('completed');
   });
 });
@@ -1008,5 +1012,171 @@ describe('the two match flags on every value answer', () => {
     const verdict = (answer, e = expected) => checkCraps({ expected: e, answer }).verdict;
     expect([verdict('4, point'), verdict('2 + 2 = four, it does not end the game'), verdict('5, point'), verdict('4, win'), verdict('4'), verdict('it sets a point'), verdict('no idea')]).toEqual(['correct', 'correct', 'wrong', 'wrong', 'partly', 'partly', 'unclear']);
     expect([verdict('7, the house loses', { sum: 7, outcome: 'win' }), verdict('7, the house wins', { sum: 7, outcome: 'win' }), verdict('2, craps, the player loses', { sum: 2, outcome: 'lose' })]).toEqual(['correct', 'wrong', 'correct']);
+  });
+});
+
+describe('the backup questions (a follow-up the plan marks needs-manual is not skipped)', () => {
+  const MANUAL = (type) => ({ type, unavailable: 'no loop line of the function holds a variable that carries state', needsManual: true });
+  const LINE = 'Write each piece in double quotes, for example "x", "y". Write an empty piece as "".';
+  const BACKUP_TEXT = {
+    'playCraps B1': 'Inside playCraps, the loop is for (int i = 2; i < rolls.size(); i += 2). For a vector of size 6, which values does i take?',
+    'playCraps B2': 'Inside playCraps, sum is an int holding 7. What is sum / 2?',
+    'splitString B1': 'Inside splitString, str is "abcdefg". What does str.substr(2, 3) return?',
+    'splitString B2': 'Inside splitString, str is "ab,cd,e". What does str.find(\',\') return?',
+  };
+  const bothManual = () => {
+    const plan = formAPlan();
+    plan.questions[2].cases.case1 = { available: true, followUp1: MANUAL('whatIf'), followUp2: MANUAL('whatIfState') };
+    return plan;
+  };
+  const splitFirstManual = (extra = {}) => {
+    const plan = { ...formAPlan(), ...extra };
+    plan.questions[1].cases.case1.followUp1 = MANUAL('whatIf');
+    return plan;
+  };
+  const steps = (id, index) => pathOf(id, index).filter((s) => s.step.startsWith('followUp'));
+
+  it('the backups in questions.json are the ones the engine reads, with the keys of the design', () => {
+    const fromJson = require('../../../scripts/eval/a2/questions.json').backupQuestions;
+    expect(require('../a2/assets/backups.json')).toEqual(fromJson);
+    const keys = Object.fromEntries(Object.entries(fromJson).map(([fn, list]) => [fn, list.map((b) => `${b.id}:${b.key}`)]));
+    expect(keys).toEqual({
+      reverseList: ['B1:[1, 2, 3]', 'B2:[99, 2, 3]'],
+      splitString: ['B1:"cde"', 'B2:2'],
+      playCraps: ['B1:2, 4', 'B2:3'],
+      mode: ['B1:2', 'B2:0'],
+    });
+    expect(fromJson.reverseList[0].question).toBe('Suppose reverseList were declared void reverseList(vector<int> vec), without the &. You call it on a vector holding {1, 2, 3}, then print that vector. What is printed?');
+    expect(fromJson.mode[1].question).toBe('vector<int> counts(5); What is counts[3] before anything is assigned?');
+    expect(planConfig.PLAN_VERSION).toBe(5);
+  });
+
+  it('a function with both follow-ups needs-manual gets B1 then B2, and the label says backup', async () => {
+    const { id, runBatch } = await start(bothManual());
+    goTo(id, CRAPS);
+    const model = fakeModel();
+    const runsBefore = runBatch.calls.length;
+    const first = await answer(id, '1', model); // logic right: case 1
+    expect(first.question).toBe(BACKUP_TEXT['playCraps B1']);
+    const second = await answer(id, '2, 4', model);
+    expect(second.question).toBe(BACKUP_TEXT['playCraps B2']);
+    const last = await answer(id, '3', model);
+    expect(last).toEqual({ ended: true, status: 'completed' });
+    expect(steps(id, CRAPS)).toMatchObject([
+      { step: 'followUp1', type: 'backup', backupId: 'B1', kind: 'concept', expected: '2, 4', expectedSource: 'key', result: 'right', matchesKey: 'yes' },
+      { step: 'followUp2', type: 'backup', backupId: 'B2', kind: 'concept', expected: '3', expectedSource: 'key', result: 'right', matchesKey: 'yes' },
+    ]);
+    expect(entryOf(id, CRAPS).label).toBe('case 1 | backup: right | backup: right');
+    expect(runBatch.calls.length).toBe(runsBefore); // no code runs for a backup
+    expect(model.requests).toHaveLength(0);
+  });
+
+  it('a function with one needs-manual slot gets B1 in that slot, in order with the real question', async () => {
+    const { id } = await start(splitFirstManual());
+    goTo(id, SPLIT);
+    const model = fakeModel();
+    const first = await answer(id, '"", "a", "", "b"', model);
+    expect(first.question).toBe(BACKUP_TEXT['splitString B1']);
+    const second = await answer(id, '"cde"', model);
+    expect(second.question).toContain('You put a breakpoint on line 14'); // follow-up 2, the real what-if state question
+    await answer(id, '3', model);
+    expect(steps(id, SPLIT).map((s) => [s.step, s.type, s.backupId])).toEqual([['followUp1', 'backup', 'B1'], ['followUp2', 'whatIfState', undefined]]);
+    expect(entryOf(id, SPLIT).label).toBe('case 1 | backup: right | what-if state: right');
+  });
+
+  it('a function whose follow-ups are both prepared gets no backup, and the plan holds none', async () => {
+    const { id } = await start();
+    goTo(id, SPLIT);
+    const model = fakeModel();
+    await answer(id, '"", "a", "", "b"', model);
+    await answer(id, '["x", "b", "c"]', model);
+    await answer(id, '3', model);
+    expect(steps(id, SPLIT).some((s) => s.type === 'backup')).toBe(false);
+    expect(JSON.stringify(metaOf(id).a2Plan)).not.toMatch(/backup|substr/);
+  });
+
+  it('right, wrong, "don\'t know", unclear and explained-without-value answers are handled like any value answer; "matches key" is the only flag', async () => {
+    const cases = [
+      ['"cde"', 'right', 'yes'], ['cde', 'right', 'yes'], ['It returns "cde"', 'right', 'yes'], ['"cd"', 'wrong', 'no'], ['"cdefg"', 'wrong', 'no'],
+      ["I don't know", "don't know", 'no value'], ['It depends how it is called', 'unclear', 'no value'],
+    ];
+    for (const [typed, result, flag] of cases) {
+      const { id } = await start(splitFirstManual());
+      goTo(id, SPLIT);
+      const model = fakeModel();
+      await answer(id, '"", "a", "", "b"', model);
+      const second = await answer(id, typed, model);
+      const step = pathOf(id, SPLIT)[1];
+      expect(step).toMatchObject({ type: 'backup', expected: '"cde"', result, matchesKey: flag });
+      expect(step).not.toHaveProperty('matchesSpec');
+      expect(step).not.toHaveProperty('matchesCode');
+      expect(second.question).toContain('You put a breakpoint on line 14'); // no clarify, no follow-up of its own: the next slot follows
+    }
+    const { id } = await start(splitFirstManual());
+    goTo(id, SPLIT);
+    await answer(id, '"", "a", "", "b"', fakeModel());
+    await answer(id, 'The function cuts a part out of the string and gives that part back', fakeModel());
+    expect(pathOf(id, SPLIT)[1]).toMatchObject({ result: 'unclear', label: 'explained, no value', matchesKey: 'no value' });
+  });
+
+  it('a number or list key is compared with the plain comparison and the reader, the same as other value answers', async () => {
+    const model = fakeModel();
+    for (const [typed, result] of [['2 and 4', 'right'], ['2, 4', 'right'], ['i is 2, then 4', 'right'], ['2, 3, 4', 'wrong'], ['3, 5', 'wrong']]) {
+      const { id } = await start(bothManual());
+      goTo(id, CRAPS);
+      await answer(id, '1', model);
+      await answer(id, typed, model);
+      expect(steps(id, CRAPS)[0]).toMatchObject({ backupId: 'B1', result });
+    }
+  });
+
+  it('the quoting line is shown under a string backup and not under a number one', async () => {
+    const { id } = await start(splitFirstManual({ valueHint: LINE }));
+    goTo(id, SPLIT);
+    const first = await answer(id, '"", "a", "", "b"', fakeModel());
+    expect(first.question).toBe(`${BACKUP_TEXT['splitString B1']}\n${LINE}`);
+    expect(pathOf(id, SPLIT)[1]).toMatchObject({ text: BACKUP_TEXT['splitString B1'], hint: LINE });
+    const numbers = await start({ ...bothManual(), valueHint: LINE });
+    goTo(numbers.id, CRAPS);
+    const q = await answer(numbers.id, '1', fakeModel());
+    expect(q.question).toBe(BACKUP_TEXT['playCraps B1']);
+  });
+
+  it('the same backup is never asked twice to one student: a second slot of the same function gets the next one', async () => {
+    const plan = splitFirstManual();
+    const second = JSON.parse(JSON.stringify(plan.questions[1]));
+    second.index = 3;
+    plan.questions = [plan.questions[1], second];
+    plan.questions[0].index = 1;
+    plan.questions[1].index = 2;
+    const { id } = await start(plan);
+    const model = fakeModel();
+    await answer(id, '"", "a", "", "b"', model);
+    await answer(id, '"cde"', model);
+    const next = await answer(id, '3', model); // the state question of the first copy
+    expect(next.question).toBe(plan.questions[1].text);
+    const b2 = await answer(id, '"", "a", "", "b"', model);
+    expect(b2.question).toBe(BACKUP_TEXT['splitString B2']);
+    await answer(id, '2', model);
+    await answer(id, '3', model);
+    expect(steps(id, 1)[0]).toMatchObject({ type: 'backup', backupId: 'B2', result: 'right' });
+    expect(entryOf(id, 1).label).toBe('case 1 | backup: right | what-if state: right');
+  });
+
+  it('when a function has no backup left the slot is skipped as before', async () => {
+    const plan = bothManual();
+    const taken = JSON.parse(JSON.stringify(plan.questions[2]));
+    taken.index = 4;
+    plan.questions = [plan.questions[2], taken];
+    plan.questions[0].index = 1;
+    plan.questions[1].index = 2;
+    const { id } = await start(plan);
+    const model = fakeModel();
+    await answer(id, '1', model);
+    await answer(id, '2, 4', model);
+    await answer(id, '3', model); // both craps backups used in the first copy
+    const q = await answer(id, '1', model);
+    expect(q).toEqual({ ended: true, status: 'completed' });
+    expect(steps(id, 1)).toHaveLength(0);
   });
 });

@@ -44,7 +44,7 @@ const WORD = { correct: 'right', wrong: 'wrong', unclear: 'unclear', partly: 'pa
 // The match flags of a value answer: the flag the question's own right or wrong comes from must say the same as the check (logic and the step question
 // against the spec, the code questions against their code); a value that could not be read is "no value".
 const FLAG_OF = { correct: 'yes', wrong: 'no', unclear: 'no value', dont_know: 'no value' };
-const OWN_FLAG = { logic: 'matchesSpec', stepQuestion: 'matchesSpec', whatIf: 'matchesCode', whatIfState: 'matchesCode', predictBuggy: 'matchesCode' };
+const OWN_FLAG = { logic: 'matchesSpec', stepQuestion: 'matchesSpec', whatIf: 'matchesCode', whatIfState: 'matchesCode', predictBuggy: 'matchesCode', backup: 'matchesKey' };
 
 function loadInputs() {
   // The plans decide who is run: a plan carries the importId and the student of the CURRENT import to dev. The repo facts (commit, inputs, header)
@@ -100,10 +100,11 @@ async function runPath({ student, fn, path: scripted, inputs, memory, service, a
     row.stepLabel = answered && answered.label ? answered.label : '';
     if (st.expectMethod && (!answered || answered.method !== st.expectMethod || answered.modelUsed)) mismatches.push(`step ${i + 1}: expected the answer to be decided by ${st.expectMethod} without the model, got ${answered ? `${answered.method}${answered.modelUsed ? ' with a model call' : ''}` : 'nothing recorded'}`);
     row.quote = answered && answered.quote ? answered.quote : '';
-    row.flags = answered ? [answered.matchesSpec && `spec: ${answered.matchesSpec}`, answered.matchesCode && `code: ${answered.matchesCode}`].filter(Boolean).join(', ') : '';
+    row.flags = answered ? [answered.matchesSpec && `spec: ${answered.matchesSpec}`, answered.matchesCode && `code: ${answered.matchesCode}`, answered.matchesKey && `key: ${answered.matchesKey}`].filter(Boolean).join(', ') : '';
     const own = answered && OWN_FLAG[answered.type];
     if (own && FLAG_OF[st.expected] && answered[own] !== FLAG_OF[st.expected]) mismatches.push(`step ${i + 1}: expected ${own} "${FLAG_OF[st.expected]}", got ${answered[own] === undefined ? 'no flag' : `"${answered[own]}"`}`);
-    if (answered && !OWN_FLAG[answered.type] && (answered.matchesSpec || answered.matchesCode)) mismatches.push(`step ${i + 1}: a ${answered.type} answer has match flags, it must not`);
+    if (answered && !OWN_FLAG[answered.type] && (answered.matchesSpec || answered.matchesCode || answered.matchesKey)) mismatches.push(`step ${i + 1}: a ${answered.type} answer has match flags, it must not`);
+    if (answered && answered.type === 'backup' && (answered.matchesSpec || answered.matchesCode)) mismatches.push(`step ${i + 1}: a backup answer has matchesSpec or matchesCode, it must have only matchesKey`);
     row.actualCase = entry.case;
     if (row.actual !== row.expected) mismatches.push(`step ${i + 1} ("${String(typed).slice(0, 60)}"): expected check ${row.expected}, got ${row.actual}`);
     if (st.case && entry.case !== st.case) mismatches.push(`step ${i + 1}: expected case ${st.case}, got ${entry.case === null ? 'none yet' : entry.case}`);

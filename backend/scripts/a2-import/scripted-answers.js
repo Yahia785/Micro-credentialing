@@ -21,6 +21,7 @@ const A2 = path.join(__dirname, '..', 'eval', 'a2');
 const git = require('./lib/git');
 const { caseTwoAnswers, compileAnswer } = require('./lib/right-answers');
 const planConfig = require('../../shared/nodejs/a2/plan-config');
+const BACKUPS = require('../eval/a2/questions.json').backupQuestions;
 
 /** A question as the student sees it: the text and, for a string or list-of-strings answer, the line about quotes under it (when the plan has it). */
 const shown = (plan, text, expected, fn, type) => planConfig.shownWith(text, planConfig.hintFor(plan, { expected, fn, type }));
@@ -110,6 +111,12 @@ function codeFormats(answer) {
   return [a, `It gives ${a}`, a.replace(/[\[\]{}]/g, '').replace(/,\s*/g, ' ')];
 }
 
+/** A backup question (a C++ concept question asked in place of a needs-manual follow-up): three ways to type the key, and a wrong answer. */
+const BACKUP_ANSWERS = {
+  right: (key) => [key, `It is ${key}`, key.replace(/[\[\],]/g, ' ').replace(/\s+/g, ' ').trim() || key],
+  wrong: (key) => bigger(key),
+};
+
 /** The step question of case 4 (right answers in three formats, a wrong one) per function; `key` is the plan's answer key. */
 const STEP = {
   reverseList: { right: (key) => codeFormats(key), wrong: (key) => codeFormats(bigger(key))[0] },
@@ -134,6 +141,9 @@ function nextAfterMain(q, c, plan) {
   const co = q.cases[`case${c}`];
   if (!co || !co.available) return { text: null, note: `case ${c} is not prepared for this student` };
   const f = co.followUp1;
+  // a follow-up the plan could not prepare (needs manual) is asked as the first backup question of the function
+  const backup = f.needsManual ? (BACKUPS[q.function] || [])[0] : null;
+  if (backup) return { text: shown(plan, backup.question, backup.key, q.function, 'backup'), note: null, f };
   return { text: f.text ? shown(plan, f.text, f.type === 'stepQuestion' ? f.answerKey : f.answer, q.function, f.type) : null, note: f.unavailable ? `not available: ${f.unavailable}` : null, f };
 }
 
@@ -146,6 +156,15 @@ function followUpSteps(q, c, good, variant, plan) {
   const f2 = co.followUp2;
   const pick = (answer) => (String(answer).trim() === '[]' ? '[]' : codeFormats(answer)[variant % 3]);
   const bug = (f) => (f && f.bug) || null;
+  // the backup question that takes the place of a needs-manual follow-up: B1 for the first such slot of the function, B2 for the second
+  let backupsUsed = 0;
+  const pushBackup = (f) => {
+    if (!f || !f.needsManual) return;
+    const b = (BACKUPS[q.function] || [])[backupsUsed];
+    if (!b) return;
+    backupsUsed += 1;
+    steps.push({ asks: shown(plan, b.question, b.key, q.function, 'backup'), kind: 'backup', answer: good ? BACKUP_ANSWERS.right(b.key)[variant % 3] : BACKUP_ANSWERS.wrong(b.key), expected: good ? 'correct' : 'wrong', answerType: 'concept', key: b.key, note: `backup ${b.id} in place of a needs-manual follow-up` });
+  };
   const bugText = (b) => {
     if (!b) return null;
     const dir = fs.readdirSync(path.join(A2, 'variants')).find((d) => d.startsWith(`${b}-`));
@@ -159,7 +178,9 @@ function followUpSteps(q, c, good, variant, plan) {
   if (c === 1 || c === 3) {
     // "it stays the same" is a specific wrong answer to a what-if output question (the output before the change)
     if (f1 && f1.text) steps.push(codeStep(f1, f1.type === 'whatIf' && variant % 2 === 1 && String(f1.answer).trim() !== '[]' ? 'It would stay the same' : null));
+    else pushBackup(f1);
     if (f2 && f2.text) steps.push(codeStep(f2, null));
+    else pushBackup(f2);
   } else if (c === 2) {
     const why = bugText(bug(f1));
     // the right answers name the real cause and the real line and change of THEIR code (lib/right-answers.js); the wrong ones are plainly wrong
@@ -168,7 +189,9 @@ function followUpSteps(q, c, good, variant, plan) {
     steps.push({ asks: f2.text, kind: 'change', answer: good ? mine.change : mine.wrongChange, expected: good ? 'correct' : 'wrong', answerType: 'code', key: good ? `a change, in words, that fixes the bug${mine.lineNumber === null ? '' : ` (the bug is on line ${mine.lineNumber})`}` : 'a change that does not fix the bug' });
   } else {
     if (f1 && f1.text) steps.push({ asks: sh(f1, f1.answerKey), kind: 'stepQuestion', answer: good ? STEP[q.function].right(f1.answerKey)[variant % 3] : STEP[q.function].wrong(f1.answerKey, variant), expected: good ? 'correct' : 'wrong', answerType: 'logic', key: f1.answerKey });
+    else pushBackup(f1);
     if (f2 && f2.text) steps.push(codeStep(f2, null));
+    else pushBackup(f2);
   }
   return steps;
 }
