@@ -100,7 +100,7 @@ describe('the username lookup', () => {
     const out = await student.lookup({ userId: U1, milestoneId: M, username: ' Typo-User ', now: NOW });
     expect(out.found).toBe(false);
     expect(out.message).toBe(`No submission was found for this GitHub username before the deadline (${config.SUBMISSION_DEADLINE}). Check the spelling, or contact your instructor.`);
-    expect(out.message).toContain('DEADLINE_PLACEHOLDER');
+    expect(out.message).toBe('No submission was found for this GitHub username before the deadline (September 17, 2026, 11:59 PM). Check the spelling, or contact your instructor.');
     expect(interviews.misses).toEqual([expect.objectContaining({ userId: U1, username: 'typo-user', reason: 'not_found' })]);
   });
 
