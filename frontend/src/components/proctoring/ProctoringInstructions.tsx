@@ -212,7 +212,7 @@ export function ProctoringInstructions({
         <Alert variant="warning" title="When you share your screen, choose Entire Screen">
           <ul className={styles.list}>
             <li>Choose <strong>Entire Screen</strong>, not a browser tab or a window. A tab or window cannot be recorded for this assessment.</li>
-            <li>With more than one monitor, choose the one you will code on.</li>
+            <li>You are not allowed to use your phone or a second screen. You are not allowed to use any resources during the interview.</li>
           </ul>
         </Alert>
 

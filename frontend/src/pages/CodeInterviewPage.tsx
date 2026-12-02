@@ -17,12 +17,12 @@ import { InterviewChat } from '../components/interview/InterviewChat';
 import { InterviewTimer } from '../components/interview/InterviewTimer';
 import { RecordingUploadScreen } from '../components/interview/RecordingUploadScreen';
 import { ProctoringInstructions } from '../components/proctoring/ProctoringInstructions';
-import { Alert, Badge, Button, Card, FormField, Input, PageHeader, Spinner } from '../components/ui';
+import { Alert, Button, Card, FormField, Input, PageHeader, Spinner } from '../components/ui';
 import { WorkspaceShell } from '../components/workspace/WorkspaceShell';
 import { useInterviewController } from '../hooks/useInterviewController';
 import { LEAVE_FINAL_MESSAGE, useInterviewLeaveGuard } from '../hooks/useInterviewLeaveGuard';
 import { useInterviewRecorder } from '../hooks/useInterviewRecorder';
-import { chatFromStudentView, codeVersionLabel, progressLabel } from '../utils/interview';
+import { chatFromStudentView, codeVersionLabel } from '../utils/interview';
 import { stopStreams, type RecordingStreams } from '../utils/recordingHandoff';
 import styles from './CodeInterviewPage.module.css';
 
@@ -208,7 +208,6 @@ export function CodeInterviewPage() {
   }, [ended, finish]);
 
   const leave = () => navigate('/assessments');
-  const progress = progressLabel(chat);
 
   if (phase === 'gate') {
     return <ProctoringInstructions problemTitle="Code interview" intro={BEFORE_YOU_BEGIN} startLabel="Start" onProceed={granted} onCancel={leave} />;
@@ -220,7 +219,6 @@ export function CodeInterviewPage() {
         label="Code interview"
         exit={undefined}
         title="Assignment 02"
-        badges={progress ? <Badge variant="info">{progress}</Badge> : undefined}
         status={inProgress ? <InterviewTimer chat={chat} frozen={sending} /> : undefined}
       >
         {showUpload ? (
