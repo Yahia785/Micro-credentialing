@@ -30,6 +30,7 @@ const STEP_NAMES: Record<string, string> = {
   debug: 'Why does it give that?',
   change: 'What would you change?',
   stepQuestion: 'Step question on the main input',
+  backup: 'Backup question (C++ concept)',
   smallLogic: 'Smaller logic question',
 };
 
@@ -38,20 +39,21 @@ const MATCH_VARIANT: Record<A2Match, BadgeVariant> = { yes: 'success', no: 'dang
 /** What their code gives, in words: the value, or that it crashed or timed out. */
 const theirCodeText = (theirCode: A2TheirCode) => (theirCode.status === 'ok' ? text(theirCode.output) : theirCode.status);
 
-const KIND_TEXT: Record<A2Step['kind'], string> = { logic: 'logic answer', code: 'code answer', compile: 'compile answer' };
+const KIND_TEXT: Record<A2Step['kind'], string> = { logic: 'logic answer', code: 'code answer', compile: 'compile answer', concept: 'concept answer' };
 const SOURCE_TEXT: Record<string, string> = {
   spec: 'the spec',
   code: 'what their code does',
   'code (plan)': 'what their code does (from the plan: the run could not be made)',
   model: 'judged by the checker model',
   compiler: 'the compiler message',
+  key: 'the fixed key of the backup question',
 };
 
 const text = (value: string | number | boolean | null | undefined) => (value === null || value === undefined || value === '' ? '–' : String(value));
 
 /** The two match flags of a value answer. Nothing for an answer that has none (an explanation, or an interview from before the flags). */
 function MatchFlags({ step }: { step: A2Step }) {
-  if (!step.matchesSpec && !step.matchesCode) return null;
+  if (!step.matchesSpec && !step.matchesCode && !step.matchesKey) return null;
   return (
     <div className={styles.muted}>
       {step.matchesSpec && (
@@ -62,6 +64,11 @@ function MatchFlags({ step }: { step: A2Step }) {
       {step.matchesCode && (
         <>
           Matches their code: <Badge variant={MATCH_VARIANT[step.matchesCode]}>{step.matchesCode}</Badge>
+        </>
+      )}
+      {step.matchesKey && (
+        <>
+          Matches key: <Badge variant={MATCH_VARIANT[step.matchesKey]}>{step.matchesKey}</Badge>
         </>
       )}
     </div>

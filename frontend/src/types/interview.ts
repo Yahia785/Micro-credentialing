@@ -278,8 +278,8 @@ export interface A2TheirCode {
 export interface A2Step {
   /** main: the logic question. clarify: "Can you give the exact result?". followUp1 and followUp2: the case's follow-ups. */
   step: 'main' | 'clarify' | 'followUp1' | 'followUp2';
-  /** logic: checked against the spec key. code: against what their code does (or judged by the model in case 2). compile: against the compiler's message. */
-  kind: 'logic' | 'code' | 'compile';
+  /** logic: checked against the spec key. code: against what their code does (or judged by the model in case 2). compile: against the compiler's message. concept: a backup question, against its fixed key. */
+  kind: 'logic' | 'code' | 'compile' | 'concept';
   type: string;
   text?: string;
   expected?: string;
@@ -299,6 +299,10 @@ export interface A2Step {
   matchesSpec?: A2Match;
   /** The value answer equals what their code gives for the input (for a what-if, the changed code). */
   matchesCode?: A2Match;
+  /** A backup question only: the value answer equals the fixed key. */
+  matchesKey?: A2Match;
+  /** A backup question only: which of the function's fixed backup questions this is (B1 or B2). */
+  backupId?: string;
   /** What their code gives on this question's input. */
   theirCode?: A2TheirCode;
   /** "explained, no value": the answer explains but the reader found no final value. */
