@@ -53,6 +53,8 @@ export const MODEL_PATH = "/models/face_landmarker.task";
 export const CAMERA_WIDTH = 1280;
 export const CAMERA_HEIGHT = 720;
 export const CAPTURE_FPS = 30;
+/** Flashing square in the top-left corner of the recorded videos, to align them with the sidecar. */
+export const SYNC_SQUARE = true;
 
 export interface MaskOptions {
   /** Hull is scaled by this factor around its center (1.3 = 30% bigger). */

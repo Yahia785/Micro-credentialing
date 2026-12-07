@@ -23,7 +23,7 @@ Only the masked view is shown on the page. The raw camera element is hidden and 
 | File | Content |
 | --- | --- |
 | `masked-<id>.webm` | masked canvas video (vp9, else vp8) plus microphone audio |
-| `raw-<id>.webm` | raw camera video plus audio. Research only. On by default, untick "Also save raw video" to skip |
+| `raw-<id>.webm` | raw camera video (with the sync square) plus audio. Research only. On by default, untick "Also save raw video" to skip |
 | `sidecar-<id>.jsonl` | one JSON object per line: `header`, many `frame` lines, `key` lines, last line `summary` |
 
 **The sidecar is a research baseline only and is not part of the real system.** In the real system the mask is applied on the device, all AI and human analysis runs on the server on the masked video only, and key logging stores the time and a category only, never the key. Today the server flags `looking_away`, `looking_away_while_typing`, `off_screen_look` and `copy_pattern` come from the sidecar; no server-side gaze reader for the masked video exists yet.
@@ -117,6 +117,17 @@ Instead of labelling by hand you can record a scripted session. The schedule liv
 - **During the recording:** a cue panel above the video shows what to do now ("say"), the seconds left in the segment and the next instruction. Beeps tell you when to switch while you look away from the screen: a short beep 3, 2 and 1 s before each change and a long beep when a new segment starts. The script ends with "Script finished: press Stop and save"; the recording is not stopped automatically. The panel never takes keyboard focus from the typing box.
 - **Clock:** all cue times use the same clock and zero point as the sidecar `frame` lines (time since you pressed Start recording), which is also what the analysis and test 3 use for labels.
 - **Extra output:** the sidecar header gets a `script` block (id, split, kind, version of the JSON). Each segment start writes a `cue` line (`t` = actual time in ms, `planned_s`, `label`, `direction`). If you press Stop before the script ends, the `summary` line says `script_complete: false` and the `last_segment_index`. On Stop and save you also get `sidecar-<id>.labels.csv` (`start_s,end_s,label,direction`) built from the actual cue times and cut off at the stop time. Segments labelled `honest-type` and `honest-keyboard` get no row, because they are normal on-screen or keyboard behaviour, not look-aways.
+
+## Sync square (lining up video and sidecar)
+
+The videos lag the sidecar by a different amount in every recording. While `SYNC_SQUARE` (`client\src\config.ts`, default on) is true, a square in the top-left corner of the masked and raw videos is black and turns white for 300 ms every 10 s, at every calibration-lab `cal` start or restart, and at every scripted cue. A timer flash is skipped within 1 s after another flash, or before a flash whose time is known (scripted cues, fixed-length lab items); after a typed word it cannot be known, so two flashes can then be close. Each flash writes `{"type":"sync","t","t_off","reason":"timer|cal|cue"}` with the times of the first frames drawn on and off; the header has `syncSquare` (version, position and size in video pixels). With the square on, the raw video is recorded from a canvas, so it has the processed frame rate, like the masked video.
+
+```powershell
+cd poc\face-mask\server
+.\.venv\Scripts\python.exe -m analyzer.sync_square <masked or raw video> <sidecar> --out sync.json
+```
+
+It fits `video_ms = a + b * log_ms` and exits with an error if fewer than 3 flashes match (a plain recording therefore needs at least about 31 s). `b` is fixed at 1 when the matched flashes span under 30 s. `video_ms` is OpenCV's `CAP_PROP_POS_MSEC`: on our webm files its frame spacing matched PyAV's exactly, but it counts from the first frame. In Python, `analyzer.sync_square.align(video, sidecar)` returns an object with `to_video_ms` and `to_log_ms`; use it instead of `recorderStartMs`, not in addition. The masked and raw videos need separate fits. The existing analysis scripts do not use it yet.
 
 ## Calibration lab
 

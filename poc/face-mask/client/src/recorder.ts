@@ -1,6 +1,7 @@
-import { CAPTURE_FPS, type MaskOptions } from "./config";
+import { CAPTURE_FPS, SYNC_SQUARE, type MaskOptions } from "./config";
 import { KEY_LOG_VERSION, KeyTracker, type KeyCategory } from "./keys";
 import { summarize } from "./math";
+import { SyncScheduler, syncGeometry } from "./sync";
 
 export interface FrameRecord {
   t: number;
@@ -153,19 +154,30 @@ export class RecordingSession {
   private cues: CueLine[] = [];
   private events: { t: number; type: string }[] = [];
   private lost = 0;
+  /** null when the sync square is switched off. */
+  readonly sync: SyncScheduler | null = SYNC_SQUARE ? new SyncScheduler((l) => this.events.push(l)) : null;
 
   constructor(
     private info: SessionInfo,
     canvas: HTMLCanvasElement,
     cameraStream: MediaStream,
     saveRaw: boolean,
+    /** Camera frames with the sync square, recorded instead of the camera track. */
+    rawCanvas: HTMLCanvasElement | null = null,
   ) {
     this.id = info.id ?? `${safe(info.laptop)}_${info.scenario}_${timestamp(new Date())}`;
     const mime = pickMime();
     const maskedStream = canvas.captureStream(CAPTURE_FPS);
     for (const a of cameraStream.getAudioTracks()) maskedStream.addTrack(a.clone());
     this.masked = new OneRecorder(maskedStream, mime, this.t0);
-    if (saveRaw) this.raw = new OneRecorder(cameraStream, mime, this.t0);
+    if (saveRaw) {
+      let rawStream = cameraStream;
+      if (rawCanvas) {
+        rawStream = rawCanvas.captureStream(CAPTURE_FPS);
+        for (const a of cameraStream.getAudioTracks()) rawStream.addTrack(a.clone());
+      }
+      this.raw = new OneRecorder(rawStream, mime, this.t0);
+    }
   }
 
   /** ms since recording start. */
@@ -202,13 +214,14 @@ export class RecordingSession {
     this.cues.push(c);
   }
 
-  /** Calibration lab: "cal" and "fs" lines, t from now(). */
+  /** Calibration lab "cal" and "fs" lines, t from now(). */
   addEvent(line: { t: number; type: string }): void {
     this.events.push(line);
   }
 
   async stopAndDownload(extras: StopExtras = {}): Promise<void> {
     const durationMs = this.now();
+    this.sync?.finish();
     const [maskedBlob, rawBlob] = await Promise.all([this.masked.stop(), this.raw ? this.raw.stop() : null]);
 
     const lines: string[] = [];
@@ -231,6 +244,7 @@ export class RecordingSession {
         calibration: this.info.calibration,
         ...(this.info.script ? { script: this.info.script } : {}),
         ...this.info.lab,
+        ...(this.sync ? { syncSquare: syncGeometry(this.info.width) } : {}),
         recorderStartMs: { masked: round(this.masked.startedAt, 1), raw: this.raw ? round(this.raw.startedAt, 1) : null },
       }),
     );

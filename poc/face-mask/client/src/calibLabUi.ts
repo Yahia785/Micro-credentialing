@@ -35,6 +35,7 @@ export class LabUi implements LabHost {
   constructor(
     readonly now: () => number,
     readonly log: (line: LabLine) => void,
+    private expectFlash: (inMs: number) => void,
     keys: KeyHooks,
   ) {
     const opt = { signal: this.unbind.signal };
@@ -151,6 +152,7 @@ export class LabUi implements LabHost {
   }
 
   private timed<T>(ms: number, result: () => T): Activity<T> {
+    this.expectFlash(ms);
     let timer = 0;
     const done = new Promise<T>((r) => (timer = window.setTimeout(() => r(result()), ms)));
     return { done, cancel: () => clearTimeout(timer) };

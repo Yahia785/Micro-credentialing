@@ -17,6 +17,7 @@ import {
   GUIDE_HEIGHT_SHARE,
   SCENARIOS,
   SETUP_CHECK_INTERVAL_MS,
+  SYNC_SQUARE,
   type MaskOptions,
 } from "./config";
 import { drawFaceMask, drawLostBanner, drawPixelated } from "./mask";
@@ -28,9 +29,10 @@ import { IrisOffsetSmoother, ReadingSmoother, type Readings } from "./smoothing"
 import { SWEEP_PLAN, speedLabel, summarizeSweep, unavailable, type SweepResult, type SweepSample } from "./sweep";
 import { Tracker, type DelegateRequest } from "./tracker";
 import { ScriptRunner } from "./scriptRunner";
-import { buildPlan, LAB_ORDERS, LAB_PROTOCOL_VERSION, LabRunner, type LabOrder } from "./calibLab";
+import { buildPlan, LAB_ORDERS, LAB_PROTOCOL_VERSION, LabRunner, type LabLine, type LabOrder } from "./calibLab";
 import { LabUi } from "./calibLabUi";
 import words from "./words.json";
+import { drawSyncSquare } from "./sync";
 import { buildLabelsCsv, loadBundledScripts, validateSession, type ScriptSession } from "./scripted";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -77,6 +79,24 @@ const detectCtx = detectCanvas.getContext("2d")!;
 const lumaCanvas = document.createElement("canvas");
 lumaCanvas.width = lumaCanvas.height = 48;
 const lumaCtx = lumaCanvas.getContext("2d", { willReadFrequently: true })!;
+const rawCanvas = document.createElement("canvas"); // raw video with the sync square; in memory, never shown
+const rawCtx = rawCanvas.getContext("2d")!;
+
+function drawRaw(on: boolean) {
+  if (rawCanvas.width !== snap.width || rawCanvas.height !== snap.height) {
+    rawCanvas.width = snap.width;
+    rawCanvas.height = snap.height;
+  }
+  rawCtx.drawImage(snap, 0, 0);
+  drawSyncSquare(rawCtx, snap.width, on);
+}
+
+/** Puts a first frame on the raw canvas before its recorder starts. null = record the camera track itself. */
+function primeRawCanvas(): HTMLCanvasElement | null {
+  if (!SYNC_SQUARE || !saveRawEl.checked) return null;
+  drawRaw(false);
+  return rawCanvas;
+}
 
 type Phase = "idle" | "setup" | "calibrate" | "ready" | "recording";
 let phase: Phase = "idle";
@@ -240,6 +260,13 @@ function processFrame(): void {
     for (let i = faces.length; i < 2; i++) irisSmoother.resetFace(i);
   }
   if (phase === "setup") drawGuide(w, h);
+  // This frame's time, used for its frame line and for the sync square drawn on it.
+  const frameT = session && !stopping ? session.now() : null;
+  if (SYNC_SQUARE) {
+    const on = frameT !== null && session!.sync!.frame(frameT);
+    drawSyncSquare(outCtx, w, on);
+    if (frameT !== null && saveRawEl.checked) drawRaw(on);
+  }
   const t3 = performance.now();
 
   // Readings (first face only): raw, then smoothed.
@@ -296,11 +323,11 @@ function processFrame(): void {
     calibBuf.push({ s: sm, r: raw });
   }
 
-  if (session && !stopping) {
+  if (session && frameT !== null) {
     const bs: Record<string, number | null> = {};
     for (const k of BLENDSHAPE_KEYS) bs[k] = lost || !blendshapes ? null : (blendshapes[k] ?? null);
     const rec: FrameRecord = {
-      t: session.now(), faces: faces.length, lost,
+      t: frameT, faces: faces.length, lost,
       yawRaw: raw.yaw, yaw: sm.yaw, pitchRaw: raw.pitch, pitch: sm.pitch, roll,
       gazeHRaw: raw.gazeH, gazeH: sm.gazeH, gazeVRaw: raw.gazeV, gazeV: sm.gazeV,
       blendHRaw: raw.blendH, blendH: sm.blendH, blendVRaw: raw.blendV, blendV: sm.blendV, bs,
@@ -505,6 +532,7 @@ btnRecord.addEventListener("click", () => {
     out,
     stream,
     saveRawEl.checked,
+    primeRawCanvas(),
   );
   setPhase("recording");
   laptopEl.disabled = scenarioEl.disabled = saveRawEl.disabled = scriptSel.disabled = true;
@@ -512,7 +540,11 @@ btnRecord.addEventListener("click", () => {
   if (script) {
     const sess = session;
     runningScript = script;
-    runner = new ScriptRunner(script, () => sess.now(), (c) => sess.addCue(c)); // same clock as the sidecar frame t
+    for (const g of script.segments) sess.sync?.expect(g.start_s * 1000);
+    runner = new ScriptRunner(script, () => sess.now(), (c) => {
+      sess.addCue(c); // same clock as the sidecar frame t
+      sess.sync?.trigger("cue");
+    });
     runner.start();
   }
 });
@@ -569,7 +601,12 @@ async function runLab() {
   const order = labOrderEl.value as LabOrder;
   const seed = crypto.getRandomValues(new Uint32Array(1))[0];
   rememberLaptop();
-  const ui = new LabUi(() => session!.now(), (line) => session?.addEvent(line), {
+  const onLine = (line: LabLine) => {
+    session?.addEvent(line);
+    if (line.type === "cal" && (line.event === "start" || line.event === "restart")) session?.sync?.trigger("cal");
+  };
+  const expectFlash = (inMs: number) => session?.sync?.expect(session.now() + inMs);
+  const ui = new LabUi(() => session!.now(), onLine, expectFlash, {
     down: (e) => {
       if (session && !stopping) session.addKey(e.code, keyCategory(e), e.repeat);
     },
@@ -610,6 +647,7 @@ async function runLab() {
       out,
       stream,
       saveRawEl.checked,
+      primeRawCanvas(),
     );
     setPhase("recording");
     laptopEl.disabled = scenarioEl.disabled = saveRawEl.disabled = scriptSel.disabled = true;
