@@ -55,6 +55,10 @@
             <button id="btnContinueAnyway" class="secondary">Continue anyway (research recording)</button>
           </div>
         </section>
+        <div id="labBox" class="controls" hidden>
+          <label class="check"><input id="labMode" type="checkbox" /> Calibration lab</label>
+          <label>Order <select id="labOrder"></select></label>
+        </div>
         <section id="calibBox" class="box" hidden>
           <h3>Step 2: calibration (about 16 seconds)</h3>
           <p>A dot appears in the middle of the screen for 5 seconds: look at it without moving your head. Then it jumps to the left, right, top and bottom edges (2 seconds each): look at it each time. Finally look at your keyboard for 3 seconds.</p>
@@ -96,6 +100,19 @@
     <div id="overlay" hidden>
       <p id="overlayText"></p>
       <div id="dot"></div>
+    </div>
+
+    <div id="lab" hidden>
+      <div id="labText"></div>
+      <div id="labDot"></div>
+      <div id="labWord"></div>
+      <div id="labEcho"></div>
+      <input id="labInput" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Typing" />
+      <div id="labReturn" hidden>
+        <p>Fullscreen was closed.</p>
+        <button id="btnLabReturn">Return to fullscreen</button>
+        <button id="btnLabAbort" class="secondary">Stop and save now</button>
+      </div>
     </div>
 
     <script type="module" src="/src/main.ts"></script>

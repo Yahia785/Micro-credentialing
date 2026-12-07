@@ -49,6 +49,10 @@ export interface SessionInfo {
   calibration: unknown;
   /** Scripted-session mode only: which script was run. Omitted when the script is "none". */
   script?: { id: string; split: string; kind: string; version: string };
+  /** Calibration lab only: replaces the <laptop>_<scenario>_<time> id. */
+  id?: string;
+  /** Calibration lab only: extra header fields. */
+  lab?: Record<string, unknown>;
 }
 
 export interface CueLine {
@@ -64,6 +68,8 @@ export interface StopExtras {
   scriptOutcome?: { complete: boolean; lastSegmentIndex: number };
   /** Content of sidecar-<id>.labels.csv, downloaded as an extra file (script mode only). */
   labelsCsv?: string;
+  /** Calibration lab only: did every segment finish. */
+  labComplete?: boolean;
 }
 
 function pickMime(): string {
@@ -145,6 +151,7 @@ export class RecordingSession {
   private keyUps: { t: number; id: number | null; category: string }[] = [];
   private keyTracker = new KeyTracker();
   private cues: CueLine[] = [];
+  private events: { t: number; type: string }[] = [];
   private lost = 0;
 
   constructor(
@@ -153,7 +160,7 @@ export class RecordingSession {
     cameraStream: MediaStream,
     saveRaw: boolean,
   ) {
-    this.id = `${safe(info.laptop)}_${info.scenario}_${timestamp(new Date())}`;
+    this.id = info.id ?? `${safe(info.laptop)}_${info.scenario}_${timestamp(new Date())}`;
     const mime = pickMime();
     const maskedStream = canvas.captureStream(CAPTURE_FPS);
     for (const a of cameraStream.getAudioTracks()) maskedStream.addTrack(a.clone());
@@ -195,6 +202,11 @@ export class RecordingSession {
     this.cues.push(c);
   }
 
+  /** Calibration lab: "cal" and "fs" lines, t from now(). */
+  addEvent(line: { t: number; type: string }): void {
+    this.events.push(line);
+  }
+
   async stopAndDownload(extras: StopExtras = {}): Promise<void> {
     const durationMs = this.now();
     const [maskedBlob, rawBlob] = await Promise.all([this.masked.stop(), this.raw ? this.raw.stop() : null]);
@@ -218,6 +230,7 @@ export class RecordingSession {
         setup: this.info.setup,
         calibration: this.info.calibration,
         ...(this.info.script ? { script: this.info.script } : {}),
+        ...this.info.lab,
         recorderStartMs: { masked: round(this.masked.startedAt, 1), raw: this.raw ? round(this.raw.startedAt, 1) : null },
       }),
     );
@@ -229,6 +242,7 @@ export class RecordingSession {
         t: c.t,
         line: JSON.stringify({ type: "cue", t: round(c.t, 1), planned_s: c.planned_s, label: c.label, direction: c.direction }),
       })),
+      ...this.events.map((e) => ({ t: e.t, line: JSON.stringify({ ...e, t: round(e.t, 1) }) })),
     ].sort((a, b) => a.t - b.t);
     let ki = 0;
     for (const f of this.frames) {
@@ -252,6 +266,7 @@ export class RecordingSession {
         ...(extras.scriptOutcome
           ? { script_complete: extras.scriptOutcome.complete, last_segment_index: extras.scriptOutcome.lastSegmentIndex }
           : {}),
+        ...(extras.labComplete !== undefined ? { lab_complete: extras.labComplete } : {}),
       }),
     );
 

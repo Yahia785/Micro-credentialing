@@ -118,6 +118,24 @@ Instead of labelling by hand you can record a scripted session. The schedule liv
 - **Clock:** all cue times use the same clock and zero point as the sidecar `frame` lines (time since you pressed Start recording), which is also what the analysis and test 3 use for labels.
 - **Extra output:** the sidecar header gets a `script` block (id, split, kind, version of the JSON). Each segment start writes a `cue` line (`t` = actual time in ms, `planned_s`, `label`, `direction`). If you press Stop before the script ends, the `summary` line says `script_complete: false` and the `last_segment_index`. On Stop and save you also get `sidecar-<id>.labels.csv` (`start_s,end_s,label,direction`) built from the actual cue times and cut off at the stop time. Segments labelled `honest-type` and `honest-keyboard` get no row, because they are normal on-screen or keyboard behaviour, not look-aways.
 
+## Calibration lab
+
+Compares calibration methods inside one recording. After the setup check, tick **Calibration lab**, pick the order (`ABR` default, `BAR`, or `A`, `B`, `R` alone for debugging) and press **Start calibration lab**. The old calibration is not needed. The page goes fullscreen, records, runs the segments (a 3 s "Next: ..." message before each one), saves and leaves fullscreen.
+
+- **A (dots):** 9 dots, 2 s each, then 3 s "Look at your keyboard".
+- **B (typed words):** 9 words to type (15 s timeout each), one compose answer ended with Enter (30 s timeout), then the keyboard look.
+- **R (reference):** 9 dots, the keyboard look, then three 3 s looks (second screen, phone on the desk, above the screen).
+
+Positions are at x 3/50/97 %, y 4/50/96 % of the viewport, ids 1 to 9 row by row. One seed per recording (in the header) gives every order and word through `buildPlan` in `client\src\calibLab.ts` with `words.json`; if you change either, raise `LAB_PROTOCOL_VERSION`.
+
+Files: `masked-`, `raw-` (if ticked) and `sidecar-calib-<order>-<yyyymmdd-hhmmss>`. Header: `mode`, `protocolVersion`, `order`, `seed`, `screen`, `window`, `devicePixelRatio`, `camera`, `fullscreen`; `calibration` is null. Extra lines: `cal` (segment start/end, and per item `start`, `first_key`, `end`, `restart` with `pos`, `target`, `x_px`, `y_px`) and `fs` (`exit`, `enter`). The words and typed characters are never logged; `key`/`keyup` lines are as usual. The `summary` line has `lab_complete`. The page does not discard the settle time at the start of an item.
+
+Leaving fullscreen pauses the lab. **Return to fullscreen** restarts only the current item (one dot, word or look); **Stop and save now** ends the recording early.
+
+```powershell
+python check_calib_lab.py ..\recordings\lab      # from poc\face-mask\analysis; completeness only, no gaze analysis
+```
+
 ## The tests
 
 Run from `poc\face-mask\analysis` with the venv active, on a folder of recordings:

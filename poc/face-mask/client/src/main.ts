@@ -22,12 +22,15 @@ import {
 import { drawFaceMask, drawLostBanner, drawPixelated } from "./mask";
 import { keyCategory } from "./keys";
 import { BLENDSHAPE_KEYS, blendshapeGazeH, blendshapeGazeV, gazeFromLandmarks, headPoseFromMatrix, irisOffsets } from "./math";
-import { RecordingSession, safe, timestamp, type FrameRecord } from "./recorder";
+import { RecordingSession, safe, timestamp, type FrameRecord, type StopExtras } from "./recorder";
 import { evaluateSetup, faceBoxFromLandmarks, lumaStats, type Check } from "./setup";
 import { IrisOffsetSmoother, ReadingSmoother, type Readings } from "./smoothing";
 import { SWEEP_PLAN, speedLabel, summarizeSweep, unavailable, type SweepResult, type SweepSample } from "./sweep";
 import { Tracker, type DelegateRequest } from "./tracker";
 import { ScriptRunner } from "./scriptRunner";
+import { buildPlan, LAB_ORDERS, LAB_PROTOCOL_VERSION, LabRunner, type LabOrder } from "./calibLab";
+import { LabUi } from "./calibLabUi";
+import words from "./words.json";
 import { buildLabelsCsv, loadBundledScripts, validateSession, type ScriptSession } from "./scripted";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -41,6 +44,10 @@ const btnCamera = $<HTMLButtonElement>("btnCamera");
 const btnRecord = $<HTMLButtonElement>("btnRecord");
 const btnStop = $<HTMLButtonElement>("btnStop");
 const typingEl = $<HTMLTextAreaElement>("typing");
+const labModeEl = $<HTMLInputElement>("labMode");
+const labOrderEl = $<HTMLSelectElement>("labOrder");
+for (const o of LAB_ORDERS) labOrderEl.add(new Option(o, o));
+labModeEl.checked = false;
 
 for (const s of SCENARIOS) scenarioEl.add(new Option(s, s));
 try {
@@ -120,10 +127,12 @@ function setPhase(p: Phase) {
   phase = p;
   $("setupBox").hidden = p !== "setup";
   $("calibBox").hidden = p !== "calibrate";
-  $("btnRecal").hidden = p !== "ready";
+  $("labBox").hidden = p === "idle" || p === "recording";
+  $("btnRecal").hidden = p !== "ready" || labModeEl.checked;
   btnCamera.disabled = p !== "idle";
   btnRecord.disabled = p !== "ready";
-  btnStop.disabled = p !== "recording";
+  btnStop.disabled = p !== "recording" || labModeEl.checked;
+  btnRecord.textContent = labModeEl.checked ? "Start calibration lab" : "Start recording";
   const names: Record<Phase, string> = {
     idle: "Press Start camera",
     setup: "Step 1: setup check",
@@ -372,7 +381,7 @@ function continueFromSetup(anyway: boolean) {
     checks: latestChecks.map((c) => ({ id: c.id, ok: c.ok, detail: c.detail })),
   };
   setText("calibMsg", "");
-  setPhase("calibrate");
+  setPhase(labModeEl.checked ? "ready" : "calibrate");
 }
 $("btnContinue").addEventListener("click", () => continueFromSetup(false));
 $("btnContinueAnyway").addEventListener("click", () => continueFromSetup(true));
@@ -458,8 +467,18 @@ scriptSel.addEventListener("change", () => {
   else setText("scriptMsg", `Script ${s.id}: ${s.segments.length} segments, ${Math.round(s.segments[s.segments.length - 1].end_s)} s. File names will use script-${s.id}.`, "ok");
 });
 
+function rememberLaptop() {
+  try {
+    localStorage.setItem("laptop", laptopEl.value);
+  } catch {
+    /* ignore */
+  }
+}
+
 btnRecord.addEventListener("click", () => {
-  if (!stream || !tracker || !calibration) return;
+  if (!stream || !tracker) return;
+  if (labModeEl.checked) return void runLab();
+  if (!calibration) return;
   const script = chosenScript();
   if (script) {
     const problems = checkScript();
@@ -468,11 +487,7 @@ btnRecord.addEventListener("click", () => {
       return;
     }
   }
-  try {
-    localStorage.setItem("laptop", laptopEl.value);
-  } catch {
-    /* ignore */
-  }
+  rememberLaptop();
   session = new RecordingSession(
     {
       laptop: laptopEl.value || "laptop",
@@ -502,14 +517,14 @@ btnRecord.addEventListener("click", () => {
   }
 });
 
-btnStop.addEventListener("click", async () => {
-  if (!session) return;
+async function stopRecording(labComplete?: boolean) {
+  if (!session || stopping) return;
   stopping = true;
   btnStop.disabled = true;
   setText("vStatus", "saving...");
   const s = session;
   const stopS = s.now() / 1000; // the stop time, measured at the click, on the sidecar clock
-  let extras = {};
+  let extras: StopExtras = labComplete === undefined ? {} : { labComplete };
   if (runner && runningScript) {
     runner.stop();
     const o = runner.outcome();
@@ -531,8 +546,88 @@ btnStop.addEventListener("click", async () => {
   stopping = false;
   setPhase("ready");
   laptopEl.disabled = saveRawEl.disabled = scriptSel.disabled = false;
-  scenarioEl.disabled = chosenScript() !== null;
+  scenarioEl.disabled = labModeEl.checked || chosenScript() !== null;
+}
+btnStop.addEventListener("click", () => void stopRecording());
+
+// ---- Calibration lab ------------------------------------------------------------------------
+function lockForLab() {
+  scriptSel.disabled = labModeEl.checked;
+  scenarioEl.disabled = labModeEl.checked || chosenScript() !== null;
+}
+labModeEl.addEventListener("change", () => {
+  lockForLab();
+  if (phase === "calibrate" || phase === "ready") setPhase(labModeEl.checked || calibration ? "ready" : "calibrate");
+  else setPhase(phase);
 });
+
+async function runLab() {
+  if (!stream || !tracker || session) return;
+  btnRecord.disabled = true;
+  btnRecord.blur();
+  labModeEl.disabled = labOrderEl.disabled = true;
+  const order = labOrderEl.value as LabOrder;
+  const seed = crypto.getRandomValues(new Uint32Array(1))[0];
+  rememberLaptop();
+  const ui = new LabUi(() => session!.now(), (line) => session?.addEvent(line), {
+    down: (e) => {
+      if (session && !stopping) session.addKey(e.code, keyCategory(e), e.repeat);
+    },
+    up: (e) => {
+      if (session && !stopping) session.addKeyUp(e.code, keyCategory(e));
+    },
+    blur: () => session?.clearHeldKeys(),
+  });
+  const fullscreen = await ui.open(); // first await: still inside the click, so fullscreen and sound are allowed
+  let complete = false;
+  try {
+    const track = stream.getVideoTracks()[0].getSettings();
+    session = new RecordingSession(
+      {
+        id: `calib-${order}-${timestamp(new Date())}`,
+        laptop: laptopEl.value || "laptop",
+        scenario: "calibration-lab",
+        width: video.videoWidth,
+        height: video.videoHeight,
+        delegate: tracker.delegate,
+        detectLongSide,
+        delegateRequested: requestedDelegate,
+        maskOptions: { ...maskOptions },
+        setup: setupInfo,
+        calibration: null,
+        lab: {
+          mode: "calibration-lab",
+          protocolVersion: LAB_PROTOCOL_VERSION,
+          order,
+          seed,
+          screen: { width: screen.width, height: screen.height },
+          window: { innerWidth, innerHeight },
+          devicePixelRatio,
+          camera: { width: track.width, height: track.height, frameRate: track.frameRate },
+          fullscreen,
+        },
+      },
+      out,
+      stream,
+      saveRawEl.checked,
+    );
+    setPhase("recording");
+    laptopEl.disabled = scenarioEl.disabled = saveRawEl.disabled = scriptSel.disabled = true;
+    setText("vRec", session.id);
+    const runner = new LabRunner(buildPlan(order, seed, words), ui);
+    ui.watch(runner, fullscreen);
+    complete = await runner.run();
+  } catch (e) {
+    console.error(e);
+    setText("vRec", "calibration lab failed: " + (e instanceof Error ? e.message : String(e)), "warn");
+  }
+  ui.saving();
+  await stopRecording(complete);
+  await ui.close();
+  labModeEl.disabled = labOrderEl.disabled = false;
+  lockForLab();
+  if (!session) setPhase("ready");
+}
 
 // Key presses and releases: only the TIME, a CATEGORY (char, backspace, delete, enter, space, move, other) and an id to
 // pair them are recorded, and only while recording. The key value is read only to choose the category and is never stored.

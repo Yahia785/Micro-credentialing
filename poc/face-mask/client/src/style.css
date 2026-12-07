@@ -55,3 +55,13 @@ html:has(#cuePanel:not([hidden])) { scroll-padding-top: 200px; }
 #cueNext { font-size: 14px; margin-top: 4px; opacity: 0.85; }
 .cue.done { background: #1e8449; }
 .scriptmsg { font-size: 13px; max-width: 420px; }
+/* Calibration lab: covers the page; the camera and mask canvas keep running underneath. */
+html.lab-on { overflow: hidden; }
+#lab { position: fixed; inset: 0; z-index: 200; background: #0a0c14; color: #fff; cursor: none; user-select: none; overflow: hidden; }
+#labText, #labWord, #labEcho, #labDot { position: absolute; }
+#labText { left: 50%; top: 50%; transform: translate(-50%, -50%); width: max-content; max-width: 80%; text-align: center; font-size: 28px; }
+#labWord { font-size: 30px; line-height: 1.3; white-space: nowrap; }
+#labEcho { font-size: 18px; line-height: 1.3; min-height: 24px; white-space: pre; color: #ffd166; }
+#labDot { width: 36px; height: 36px; margin: -18px 0 0 -18px; border-radius: 50%; background: #e74c3c; box-shadow: 0 0 0 6px rgba(255, 255, 255, 0.35); }
+#labInput { position: absolute; left: 50%; top: 50%; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+#labReturn { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: #0a0c14; cursor: auto; }
