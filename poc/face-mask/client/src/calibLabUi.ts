@@ -4,7 +4,7 @@ import {
   gridPoint,
   MESSAGE_MS,
   wordBox,
-  wordMatches,
+  typedActivity,
   type Activity,
   type Item,
   type ItemActivity,
@@ -169,7 +169,7 @@ export class LabUi implements LabHost {
   item(proto: Proto, item: Item, onFirstKey: () => void): ItemActivity {
     this.clear();
     this.onKey = this.onInput = null;
-    const typed = item.stage === "compose" || item.target === "word";
+    const typed = item.stage === "compose" || item.target === "code";
     this.typing = typed;
     // In B the input stays focused through the keyboard look, so the last key release is still seen.
     if (proto !== "B") this.input.blur();
@@ -229,31 +229,23 @@ export class LabUi implements LabHost {
     const c = shown.getBoundingClientRect();
     this.focus();
 
-    let timer = 0;
+    const typed = typedActivity(item, () => this.input.value);
     const cancel = () => {
-      clearTimeout(timer);
+      typed.cancel();
       this.onKey = this.onInput = null;
     };
-    const done = new Promise<Record<string, unknown>>((resolve) => {
-      const finish = (timedOut: boolean) => {
-        cancel();
-        const value = this.input.value;
-        resolve(
-          compose
-            ? { typed_len: value.length, timed_out: timedOut }
-            : { word_len: item.text.length, correct: wordMatches(value, item.text), timed_out: timedOut },
-        );
-      };
-      timer = window.setTimeout(() => finish(true), item.ms);
-      this.onKey = (e) => {
-        if (!["Shift", "Control", "Alt", "Meta", "CapsLock", "Escape"].includes(e.key)) onFirstKey();
-        if (compose && e.key === "Enter" && this.input.value.trim() !== "") finish(false);
-      };
-      this.onInput = () => {
-        echo.textContent = this.input.value;
-        place();
-        if (!compose && wordMatches(this.input.value, item.text)) finish(false);
-      };
+    this.onKey = (e) => {
+      if (!["Shift", "Control", "Alt", "Meta", "CapsLock", "Escape"].includes(e.key)) onFirstKey();
+      typed.key(e.key);
+    };
+    this.onInput = () => {
+      echo.textContent = this.input.value;
+      place();
+      typed.input();
+    };
+    const done = typed.done.then((result) => {
+      cancel();
+      return result;
     });
     return { done, cancel, x: c.left + c.width / 2, y: c.top + c.height / 2 };
   }

@@ -113,6 +113,28 @@ def frame_counts(frames: list[dict], windows: list[tuple[float, float]]) -> tupl
     return len(inside) - lost, lost
 
 
+def first_key_delay(i: dict) -> str:
+    return "-" if i["first_key"] is None else f"{i['first_key'] - i['start']:.0f} ms"
+
+
+def report_typed(items: list[dict]) -> None:
+    ended = [i for i in items if i["end"] is not None]
+    grid = sorted((i for i in ended if i["stage"] == "grid"), key=lambda i: i["pos"])
+    # protocol 1 typed words (target "word", word_len); protocol 2 types code lines (text_len)
+    label = "words" if any(i["extra"].get("target") == "word" for i in grid) else "code lines"
+    print(f"    {label}: {sum(bool(i['extra'].get('correct')) for i in grid)} correct, "
+          f"{sum(bool(i['extra'].get('timed_out')) for i in grid)} timed out")
+    for i in grid:
+        length = i["extra"].get("text_len", i["extra"].get("word_len"))
+        print(f"      pos {i['pos']}  len {length}  correct {'yes' if i['extra'].get('correct') else 'no'}  "
+              f"first_key {first_key_delay(i)}")
+    for i in ended:
+        if i["stage"] == "compose":
+            print(f"    compose: typed_len {i['extra'].get('typed_len')}, "
+                  f"timed out {'yes' if i['extra'].get('timed_out') else 'no'}, "
+                  f"duration {(i['end'] - i['start']) / 1000:.1f} s, first_key {first_key_delay(i)}")
+
+
 def report(path: Path, records: list[dict]) -> None:
     header = records[0]
     summary = next((r for r in records if r.get("type") == "summary"), {})
@@ -139,12 +161,7 @@ def report(path: Path, records: list[dict]) -> None:
             face, lost = frame_counts(frames, [(i["start"], i["end"]) for i in ended])
             print(f"    {stage:9} start {len(items)}, end {len(ended)}, face {face}, lost {lost}")
         if proto == "B":
-            words = [i for i in seg["items"] if i["stage"] == "grid" and i["end"] is not None]
-            print(f"    words: {sum(bool(i['extra'].get('correct')) for i in words)} correct, "
-                  f"{sum(bool(i['extra'].get('timed_out')) for i in words)} timed out")
-            for i in words:
-                delay = "-" if i["first_key"] is None else f"{i['first_key'] - i['start']:.0f} ms"
-                print(f"      pos {i['pos']}  len {i['extra'].get('word_len')}  first_key {delay}")
+            report_typed(seg["items"])
     print("  problems:" + ("" if problems else " none"))
     for p in problems:
         print(f"    - {p}")

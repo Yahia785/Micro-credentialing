@@ -134,14 +134,14 @@ It fits `video_ms = a + b * log_ms` and exits with an error if fewer than 3 flas
 Compares calibration methods inside one recording. After the setup check, tick **Calibration lab**, pick the order (`ABR` default, `BAR`, or `A`, `B`, `R` alone for debugging) and press **Start calibration lab**. The old calibration is not needed. The page goes fullscreen, records, runs the segments (a 3 s "Next: ..." message before each one), saves and leaves fullscreen.
 
 - **A (dots):** 9 dots, 2 s each, then 3 s "Look at your keyboard".
-- **B (typed words):** 9 words to type (15 s timeout each), one compose answer ended with Enter (30 s timeout), then the keyboard look.
+- **B (typed code):** 9 short code lines to copy (20 s timeout each; correct when equal after collapsing repeated spaces and trimming, case-sensitive), then one question answered in one line ended with Enter (45 s timeout, empty ignored, not checked), then the keyboard look. B grid lines have `target: "code"` and, at the end, `text_len`, `correct`, `timed_out`.
 - **R (reference):** 9 dots, the keyboard look, then three 3 s looks (second screen, phone on the desk, above the screen).
 
-Positions are at x 3/50/97 %, y 4/50/96 % of the viewport, ids 1 to 9 row by row. One seed per recording (in the header) gives every order and word through `buildPlan` in `client\src\calibLab.ts` with `words.json`; if you change either, raise `LAB_PROTOCOL_VERSION`.
+Positions are at x 3/50/97 %, y 4/50/96 % of the viewport, ids 1 to 9 row by row. One seed per recording (in the header) gives every order and code line through `buildPlan` in `client\src\calibLab.ts`. Raise `TEMPLATE_LIST_VERSION` (header `templateListVersion`) when the templates or names change, and `LAB_PROTOCOL_VERSION` (now 2; 1 typed random words) when the protocol changes.
 
-Files: `masked-`, `raw-` (if ticked) and `sidecar-calib-<order>-<yyyymmdd-hhmmss>`. Header: `mode`, `protocolVersion`, `order`, `seed`, `screen`, `window`, `devicePixelRatio`, `camera`, `fullscreen`; `calibration` is null. Extra lines: `cal` (segment start/end, and per item `start`, `first_key`, `end`, `restart` with `pos`, `target`, `x_px`, `y_px`) and `fs` (`exit`, `enter`). The words and typed characters are never logged; `key`/`keyup` lines are as usual. The `summary` line has `lab_complete`. The page does not discard the settle time at the start of an item.
+Files: `masked-`, `raw-` (if ticked) and `sidecar-calib-<order>-<yyyymmdd-hhmmss>`. Header: `mode`, `protocolVersion`, `order`, `seed`, `screen`, `window`, `devicePixelRatio`, `camera`, `fullscreen`; `calibration` is null. Extra lines: `cal` (segment start/end, and per item `start`, `first_key`, `end`, `restart` with `pos`, `target`, `x_px`, `y_px`) and `fs` (`exit`, `enter`). The code lines and typed characters are never logged; `key`/`keyup` lines are as usual. The `summary` line has `lab_complete`. The page does not discard the settle time at the start of an item.
 
-Leaving fullscreen pauses the lab. **Return to fullscreen** restarts only the current item (one dot, word or look); **Stop and save now** ends the recording early.
+Leaving fullscreen pauses the lab. **Return to fullscreen** restarts only the current item (one dot, code line or look); **Stop and save now** ends the recording early.
 
 ```powershell
 python check_calib_lab.py ..\recordings\lab      # from poc\face-mask\analysis; completeness only, no gaze analysis

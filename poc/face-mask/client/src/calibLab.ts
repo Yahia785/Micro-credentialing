@@ -1,6 +1,8 @@
 // Calibration lab: pure plan, layout and sequencing logic (no DOM). The screen and sound are in calibLabUi.ts.
 
-export const LAB_PROTOCOL_VERSION = 1;
+export const LAB_PROTOCOL_VERSION = 2;
+/** Raise when CODE_TEMPLATES or CODE_NAMES change. */
+export const TEMPLATE_LIST_VERSION = 1;
 export const LAB_ORDERS = ["ABR", "BAR", "A", "B", "R"] as const;
 export type LabOrder = (typeof LAB_ORDERS)[number];
 export type Proto = "A" | "B" | "R";
@@ -9,13 +11,14 @@ export const DOT_MS = 2000;
 export const KEYBOARD_MS = 3000;
 export const OFFSCREEN_MS = 3000;
 export const MESSAGE_MS = 3000;
-export const WORD_TIMEOUT_MS = 15_000;
-export const COMPOSE_TIMEOUT_MS = 30_000;
-export const COMPOSE_PROMPT = "Declare an integer variable a and set it to 10.";
+export const CODE_TIMEOUT_MS = 20_000;
+export const COMPOSE_TIMEOUT_MS = 45_000;
+export const COMPOSE_PROMPT =
+  "In any programming language, write only the first line of a for loop that counts from 0 to 9, for example the part with the condition. One line only.";
 
 export const NEXT_TEXT: Record<Proto, string> = {
   A: "Next: dots",
-  B: "Next: typing words",
+  B: "Next: typing code",
   R: "Next: reference looks",
 };
 
@@ -26,7 +29,7 @@ export const OFFSCREEN_CUES = [
 ] as const;
 
 export type Stage = "grid" | "compose" | "keyboard" | "offscreen";
-export type Target = "dot" | "word" | "kbd" | "second_screen" | "phone_desk" | "above" | null;
+export type Target = "dot" | "code" | "kbd" | "second_screen" | "phone_desk" | "above" | null;
 
 export interface Item {
   stage: Stage;
@@ -34,7 +37,7 @@ export interface Item {
   target: Target;
   /** Fixed duration, or the timeout for typed items. */
   ms: number;
-  /** The word to type (never logged) or the centre text. */
+  /** The code line to type (never logged) or the centre text. */
   text: string;
 }
 
@@ -75,15 +78,51 @@ function stream(seed: number, name: string): () => number {
 
 export const POSITIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 
-export function buildSegment(proto: Proto, seed: number, words: readonly string[]): SegmentPlan {
+// ---- code lines ---------------------------------------------------------------------------
+
+export const MAX_LINE = 16;
+export const CODE_NAMES = [
+  "count", "total", "sum", "idx", "value", "temp", "len", "num", "max", "min",
+  "pos", "val", "key", "res", "tmp", "size", "item", "node", "step", "sub",
+  "left", "right", "high", "low", "mid", "avg", "age", "row", "col", "n",
+];
+export const CODE_TEMPLATES: ((name: string, num: number) => string)[] = [
+  (n, k) => `int ${n} = ${k};`,
+  (n) => `${n}++;`,
+  (n, k) => `if (${n} > ${k})`,
+  (n) => `return ${n};`,
+  (n, k) => `${n}[i] = ${k};`,
+  (n, k) => `while (${n} < ${k})`,
+  (n, k) => `${n} = ${n} + ${k};`,
+];
+
+/** Distinct lines of at most MAX_LINE characters; every template is used before one repeats. */
+export function codeLines(count: number, rand: () => number): string[] {
+  const templates: typeof CODE_TEMPLATES = [];
+  while (templates.length < count) templates.push(...shuffle(CODE_TEMPLATES, rand));
+  const lines = new Set<string>();
+  for (const template of shuffle(templates.slice(0, count), rand)) {
+    for (;;) {
+      const num = Math.floor(rand() * 100);
+      const line = template(CODE_NAMES[Math.floor(rand() * CODE_NAMES.length)], num);
+      if (line.length <= MAX_LINE && !lines.has(line)) {
+        lines.add(line);
+        break;
+      }
+    }
+  }
+  return [...lines];
+}
+
+export function buildSegment(proto: Proto, seed: number): SegmentPlan {
   const positions = shuffle(POSITIONS, stream(seed, `${proto}:positions`));
   const keyboard: Item = { stage: "keyboard", pos: null, target: "kbd", ms: KEYBOARD_MS, text: "Look at your keyboard" };
   if (proto === "B") {
-    const picked = shuffle(words, stream(seed, "B:words")).slice(0, positions.length);
+    const lines = codeLines(positions.length, stream(seed, "B:lines"));
     return {
       proto,
       items: [
-        ...positions.map((pos, i): Item => ({ stage: "grid", pos, target: "word", ms: WORD_TIMEOUT_MS, text: picked[i] })),
+        ...positions.map((pos, i): Item => ({ stage: "grid", pos, target: "code", ms: CODE_TIMEOUT_MS, text: lines[i] })),
         { stage: "compose", pos: null, target: null, ms: COMPOSE_TIMEOUT_MS, text: COMPOSE_PROMPT },
         keyboard,
       ],
@@ -98,8 +137,8 @@ export function buildSegment(proto: Proto, seed: number, words: readonly string[
   return { proto, items };
 }
 
-export function buildPlan(order: LabOrder, seed: number, words: readonly string[]): SegmentPlan[] {
-  return [...order].map((p) => buildSegment(p as Proto, seed, words));
+export function buildPlan(order: LabOrder, seed: number): SegmentPlan[] {
+  return [...order].map((p) => buildSegment(p as Proto, seed));
 }
 
 // ---- layout (viewport CSS pixels) -----------------------------------------------------
@@ -139,7 +178,44 @@ export function echoBox(pos: number, vw: number, vh: number, word: Box, w: numbe
   return { left: alignX(pos, vw, vh, w), top: clamp(top, vh - h), w, h };
 }
 
-export const wordMatches = (typed: string, word: string) => typed.trim().toLowerCase() === word.toLowerCase();
+const squash = (s: string) => s.replace(/ +/g, " ").trim();
+export const lineMatches = (typed: string, line: string) => squash(typed) === squash(line);
+
+// ---- typed items --------------------------------------------------------------------------
+
+/** A code line ends when it matches; the compose answer ends on Enter and is not checked. Both can time out. */
+export function typedActivity(item: Pick<Item, "stage" | "ms" | "text">, value: () => string) {
+  const compose = item.stage === "compose";
+  let over = false;
+  let timer: ReturnType<typeof setTimeout>;
+  let finish: (timedOut: boolean) => void = () => {};
+  const cancel = () => {
+    over = true;
+    clearTimeout(timer);
+  };
+  const done = new Promise<Record<string, unknown>>((resolve) => {
+    finish = (timedOut) => {
+      if (over) return;
+      cancel();
+      resolve(
+        compose
+          ? { typed_len: value().length, timed_out: timedOut }
+          : { text_len: item.text.length, correct: lineMatches(value(), item.text), timed_out: timedOut },
+      );
+    };
+    timer = setTimeout(() => finish(true), item.ms);
+  });
+  return {
+    done,
+    cancel,
+    key(key: string): void {
+      if (compose && key === "Enter" && value().trim() !== "") finish(false);
+    },
+    input(): void {
+      if (!compose && lineMatches(value(), item.text)) finish(false);
+    },
+  };
+}
 
 // ---- log lines --------------------------------------------------------------------------
 
@@ -170,7 +246,7 @@ export interface Activity<T> {
 }
 
 export interface ItemActivity extends Activity<Record<string, unknown>> {
-  /** Centre of the dot, word or prompt; null when there is nothing to look at on screen. */
+  /** Centre of the dot, code line or prompt; null when there is nothing to look at on screen. */
   x: number | null;
   y: number | null;
 }

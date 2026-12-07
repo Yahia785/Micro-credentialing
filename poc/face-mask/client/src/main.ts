@@ -29,9 +29,8 @@ import { IrisOffsetSmoother, ReadingSmoother, type Readings } from "./smoothing"
 import { SWEEP_PLAN, speedLabel, summarizeSweep, unavailable, type SweepResult, type SweepSample } from "./sweep";
 import { Tracker, type DelegateRequest } from "./tracker";
 import { ScriptRunner } from "./scriptRunner";
-import { buildPlan, LAB_ORDERS, LAB_PROTOCOL_VERSION, LabRunner, type LabLine, type LabOrder } from "./calibLab";
+import { buildPlan, LAB_ORDERS, LAB_PROTOCOL_VERSION, LabRunner, TEMPLATE_LIST_VERSION, type LabLine, type LabOrder } from "./calibLab";
 import { LabUi } from "./calibLabUi";
-import words from "./words.json";
 import { drawSyncSquare } from "./sync";
 import { buildLabelsCsv, loadBundledScripts, validateSession, type ScriptSession } from "./scripted";
 
@@ -635,6 +634,7 @@ async function runLab() {
         lab: {
           mode: "calibration-lab",
           protocolVersion: LAB_PROTOCOL_VERSION,
+          templateListVersion: TEMPLATE_LIST_VERSION,
           order,
           seed,
           screen: { width: screen.width, height: screen.height },
@@ -652,7 +652,7 @@ async function runLab() {
     setPhase("recording");
     laptopEl.disabled = scenarioEl.disabled = saveRawEl.disabled = scriptSel.disabled = true;
     setText("vRec", session.id);
-    const runner = new LabRunner(buildPlan(order, seed, words), ui);
+    const runner = new LabRunner(buildPlan(order, seed), ui);
     ui.watch(runner, fullscreen);
     complete = await runner.run();
   } catch (e) {
