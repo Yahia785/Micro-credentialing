@@ -161,14 +161,14 @@ class Geometry:
                 "openness": mean(opens), "eye_dist": d}
 
 
-def analyze_video(path: str | Path, offset_ms: float, detect_long_side: int = 640):
+def analyze_video(path: str | Path, offset_ms: float, detect_long_side: int = 640, geometry=None):
     """Yield (session_time_s, found, record) per frame of the raw video. Same frame loop and timestamps as raw_gaze."""
     landmarker, mp = raw_gaze.make_landmarker()
     cap = cv2.VideoCapture(str(path))
     if not cap.isOpened():
         raise OSError(f"cannot open {path}")
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-    geo = Geometry()
+    geo = geometry or Geometry()
     idx, last_vt, last_ts = 0, -1e18, -1
     try:
         while True:
