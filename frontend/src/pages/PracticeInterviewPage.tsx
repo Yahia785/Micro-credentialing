@@ -154,10 +154,6 @@ export function PracticeInterviewPage() {
         <div className={styles.scrollBody}>
           <RecordingUploadScreen
             phase={recorder.phase}
-            files={recorder.files}
-            outcome={recorder.outcome}
-            failure={recorder.failure}
-            onRetry={recorder.retry}
             onDone={back}
             doneLabel="Back to review"
           />

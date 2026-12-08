@@ -223,7 +223,7 @@ export function CodeInterviewPage() {
       >
         {showUpload ? (
           <div className={styles.scrollBody}>
-            <RecordingUploadScreen phase={recorder.phase} files={recorder.files} outcome={recorder.outcome} failure={recorder.failure} onRetry={recorder.retry} onDone={leave} doneLabel="Close" />
+            <RecordingUploadScreen phase={recorder.phase} onDone={leave} doneLabel="Close" />
           </div>
         ) : phase === 'active' && chat ? (
           <InterviewChat

@@ -9,17 +9,11 @@ const WEBCAM_VIDEO_BPS = 220000;
 const WEBCAM_AUDIO_BPS = 32000;
 const SCREEN_VIDEO_BPS = 300000;
 const SLICE_MS = 1000;
+// Waits before trying a failed upload (or a failed status save) again, in the background.
+const RETRY_DELAYS_MS = [5000, 15000, 30000];
 
-export type FileKind = 'webcam' | 'screen';
-export type FileState = 'recording' | 'uploading' | 'done' | 'failed' | 'none';
+type FileKind = 'webcam' | 'screen';
 export type RecorderPhase = 'idle' | 'recording' | 'uploading' | 'finished';
-
-export interface FileStatus {
-  state: FileState;
-  bytes: number;
-}
-
-const emptyFile = (): FileStatus => ({ state: 'none', bytes: 0 });
 
 function pickMimeType() {
   if (MediaRecorder.isTypeSupported('video/webm;codecs=vp9')) return 'video/webm;codecs=vp9';
@@ -63,17 +57,29 @@ function stopRecorder(track: Track): Promise<void> {
 
 const reasonOf = (error: unknown) => (error instanceof Error && error.message ? error.message : 'unknown error');
 
+const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+
+/** Runs `task`, and again after each delay while it fails. Throws the first error, which is the original reason. */
+async function withRetries<T>(task: () => Promise<T>): Promise<T> {
+  let firstError: unknown;
+  for (const delay of [0, ...RETRY_DELAYS_MS]) {
+    if (delay) await wait(delay);
+    try {
+      return await task();
+    } catch (error) {
+      firstError ??= error;
+    }
+  }
+  throw firstError;
+}
+
 /**
  * Records the webcam (with microphone) and the screen of an interview session and uploads both when it ends.
- * Recording or upload problems never reach the interview: they only change `outcome`, and the status is stored on the interview.
- * Without streams nothing is recorded. `finish()` stops recording and uploads; `retry()` uploads again what failed.
+ * Recording or upload problems are never shown to the person being interviewed: the status and reason are only stored on the interview,
+ * for the admin. Without streams nothing is recorded. `finish()` stops recording and uploads, retrying by itself.
  */
 export function useInterviewRecorder(interviewId: string, streams: RecordingStreams | null) {
   const [phase, setPhase] = useState<RecorderPhase>('idle');
-  const [files, setFiles] = useState<Record<FileKind, FileStatus>>({ webcam: emptyFile(), screen: emptyFile() });
-  const [outcome, setOutcome] = useState<RecordingStatus | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
-
   const tracksRef = useRef<Record<FileKind, Track>>({ webcam: newTrack(), screen: newTrack() });
   const startedRef = useRef(false);
   const finishedRef = useRef(false);
@@ -83,21 +89,18 @@ export function useInterviewRecorder(interviewId: string, streams: RecordingStre
   streamsRef.current = streams;
   const mountedRef = useRef(true);
 
-  const setFile = useCallback((kind: FileKind, patch: Partial<FileStatus>) => {
-    setFiles((current) => ({ ...current, [kind]: { ...current[kind], ...patch } }));
-  }, []);
-
   const store = useCallback(
     (status: RecordingStatus, extra: { errorMessage?: string } = {}) => {
       const { webcam, screen } = tracksRef.current;
-      return saveInterviewRecording(interviewId, {
+      const update = {
         status,
         ...(webcam.key && { webcamKey: webcam.key, webcamBytes: webcam.blob?.size }),
         ...(screen.key && { screenKey: screen.key, screenBytes: screen.blob?.size }),
         ...(startedAtRef.current && { startedAt: startedAtRef.current }),
         ...(endedAtRef.current && { endedAt: endedAtRef.current }),
         ...extra,
-      }).catch(() => undefined);
+      };
+      return withRetries(() => saveInterviewRecording(interviewId, update)).catch(() => undefined);
     },
     [interviewId],
   );
@@ -119,19 +122,15 @@ export function useInterviewRecorder(interviewId: string, streams: RecordingStre
       } catch (error) {
         stopStreams(streams);
         finishedRef.current = true;
-        setFailure(`Recording could not start: ${reasonOf(error)}`);
-        setOutcome('failed');
         setPhase('finished');
         void store('failed', { errorMessage: `Recording could not start: ${reasonOf(error)}` });
         return;
       }
       startedAtRef.current = new Date().toISOString();
-      setFile('webcam', { state: 'recording' });
-      setFile('screen', { state: 'recording' });
       setPhase('recording');
       void store('started');
     })();
-  }, [streams, interviewId, store, setFile]);
+  }, [streams, interviewId, store]);
 
   // Leaving the page without finishing (not a React re-mount) releases the camera and the screen. The recording is not uploaded: it stays "started".
   useEffect(() => {
@@ -151,35 +150,28 @@ export function useInterviewRecorder(interviewId: string, streams: RecordingStre
 
   const upload = useCallback(async () => {
     setPhase('uploading');
-    setFailure(null);
     const errors: string[] = [];
     await Promise.all(
       (['webcam', 'screen'] as FileKind[]).map(async (kind) => {
         const track = tracksRef.current[kind];
-        if (track.key) return;
-        if (!track.blob || track.blob.size === 0) {
-          setFile(kind, { state: 'failed' });
+        const blob = track.blob;
+        if (!blob || blob.size === 0) {
           errors.push(`${kind}: nothing was recorded`);
           return;
         }
-        setFile(kind, { state: 'uploading', bytes: track.blob.size });
         try {
-          track.key = await uploadRecording(interviewId, kind, track.blob);
-          setFile(kind, { state: 'done' });
+          // Each attempt asks for a new upload link, so an expired one is not reused.
+          track.key = await withRetries(() => uploadRecording(interviewId, kind, blob));
         } catch (error) {
-          setFile(kind, { state: 'failed' });
           errors.push(`${kind}: ${reasonOf(error)}`);
         }
       }),
     );
     const uploaded = (['webcam', 'screen'] as FileKind[]).filter((kind) => tracksRef.current[kind].key).length;
     const status: RecordingStatus = uploaded === 2 ? 'uploaded' : uploaded === 1 ? 'partial' : 'failed';
-    const message = errors.join('; ');
-    await store(status, status === 'uploaded' ? {} : { errorMessage: message });
-    setFailure(status === 'uploaded' ? null : message);
-    setOutcome(status);
+    await store(status, status === 'uploaded' ? {} : { errorMessage: errors.join('; ') });
     setPhase('finished');
-  }, [interviewId, store, setFile]);
+  }, [interviewId, store]);
 
   const finish = useCallback(async () => {
     if (finishedRef.current || !startedRef.current || tracksRef.current.webcam.recorder === null) return;
@@ -196,9 +188,5 @@ export function useInterviewRecorder(interviewId: string, streams: RecordingStre
     await upload();
   }, [upload]);
 
-  const retry = useCallback(() => {
-    if (phase === 'finished' && outcome !== 'uploaded') void upload();
-  }, [phase, outcome, upload]);
-
-  return { phase, files, outcome, failure, finish, retry, recording: phase === 'recording' };
+  return { phase, finish, recording: phase === 'recording' };
 }
