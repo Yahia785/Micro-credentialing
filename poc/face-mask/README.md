@@ -147,6 +147,15 @@ Leaving fullscreen pauses the lab. **Return to fullscreen** restarts only the cu
 python check_calib_lab.py ..\recordings\lab      # from poc\face-mask\analysis; completeness only, no gaze analysis
 ```
 
+### Comparing A and B against R
+
+```powershell
+cd poc\face-mask\analysis
+.\.venv\Scripts\python.exe calib_eval.py <recording folder>      # one ABR or BAR recording; --rebuild ignores the cache
+```
+
+Sources: sidecar (`blendH`, `blendV`, yaw, pitch), raw video (plain geometry) and masked video, both videos aligned by their own sync-square fit (the run stops if a fit fails). Windows: stage start + 0.5 s to end; B grid items start + 0.2 s up to `first_key` (at least 0.3 s). Each window drops frames over 3 MADs from the median per plane (twice); it is unusable with fewer than 5 face frames, or a MAD over 3 times the person's normal MAD in any signal (normal MAD = median window MAD over R's dots). Three or more unusable grid positions of 9 mark a calibration FAILED. Score 1 is the distance to R's points in units of the reference span (R right minus left column, bottom minus top row), per plane and per axis; score 2 labels R's frames screen, keyboard or off from each method's grown convex hull and keyboard point (frames without a face or a signal are not scored). Output: `out\calib_eval\<recording>\` (points, errors, labels, quality, summary and spans CSV, one plot per source); reader numbers are cached in `out\derived\`. In `errors.csv` and `points.csv`, `gaze_x`/`gaze_y`/`head_x`/`head_y` are that source's left/right and up/down eye and head signals.
+
 ## The tests
 
 Run from `poc\face-mask\analysis` with the venv active, on a folder of recordings:
