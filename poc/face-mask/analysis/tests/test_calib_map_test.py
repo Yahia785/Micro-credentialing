@@ -46,3 +46,15 @@ def test_cells_and_errors():
     got = mt.errors(np.array([[0.3, 0.4]]), np.array([[0.0, 0.0]]), 0.5)
     assert got["x_mean"] == pytest.approx(0.3) and got["y_worst"] == pytest.approx(0.4)
     assert got["dist_mean"] == pytest.approx(np.hypot(0.3, 0.2))
+
+
+def test_delay_moves_only_r_window_starts():
+    windows = [{"proto": p, "key": 1, "stage": "grid", "t0": 10500, "t1": 12000, "closed": True, "reason": ""} for p in "AR"]
+    assert mt.delayed(windows, 0) == windows
+    assert [w["t0"] for w in mt.delayed(windows, 1.0)] == [10500, 11000]      # 1.0 s after the instruction at 10000
+    assert [w["t0"] for w in mt.delayed(windows, 1.5)] == [10500, 11500]
+    left_out = mt.skipped_start(windows, 1.5)
+    assert [(w["t0"], w["t1"], w["closed"]) for w in left_out] == [(10500, 11500, False)]
+    src = {"t": np.arange(10000, 12001, 100.0), "face": np.ones(21, bool), "sig": np.zeros((21, 4))}
+    assert mt.window_counts(src, mt.delayed(windows, 0)) == {1: 16}
+    assert mt.window_counts(src, mt.delayed(windows, 1.5)) == {1: 6}
