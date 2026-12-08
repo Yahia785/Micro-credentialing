@@ -7,3 +7,5 @@ pytest==8.2.0
 mediapipe==0.10.35
 
 matplotlib==3.11.2
+# calib_fixation_compare.py (published I2MC, Hessels et al. 2016); pulls scipy and pandas
+I2MC==2.2.8
